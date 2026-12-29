@@ -1,0 +1,101 @@
+using PasteLens;
+internal static class Transactions
+{
+    sealed class Sink : ITransfer
+    {
+        public readonly List<string> Events=[];
+        public readonly HashSet<string> Failures=[];
+        public readonly List<string> Current=["source"];
+        bool Event(string id){Events.Add(id);return !Failures.Contains(id);}
+        public bool Clear(bool rollback)
+        {
+            if(!Event(rollback?"undo-clear":"clear"))return false;
+            Current.Clear();
+            return true;
+        }
+        public bool Send(Part part,bool rollback)
+        {
+            string id=(rollback?"undo-":"")+part.ToString().ToLowerInvariant();
+            if(!Event(id))return false;
+            Current.Add(id);
+            return true;
+        }
+    }
+    public static int Run()
+    {
+        int count=0;
+        void Require(bool passed,string name){count++;if(!passed)throw new Exception(name);}
+        var ok=new Sink();
+        Require(Transfer.Commit(ok,true,false)==WriteState.Applied,"rich commit");
+        Require(ok.Events.SequenceEqual(["clear","private","html","text"]),"rich priority");
+        var plain=new Sink();
+        Require(Transfer.Commit(plain,false,false)==WriteState.Applied,"text commit");
+        Require(plain.Current.SequenceEqual(["private","text"]),"guarded text");
+        var locked=new Sink();locked.Failures.Add("clear");
+        Require(Transfer.Commit(locked,true,false)==WriteState.Unavailable&&locked.Current.SequenceEqual(["source"]),"failed clear untouched");
+        foreach(var point in new[]{"private","html","text"})
+        foreach(bool richSource in new[]{false,true})
+        {
+            var f=new Sink();f.Failures.Add(point);
+            Require(Transfer.Commit(f,true,richSource)==WriteState.RolledBack,"rollback "+point);
+            Require(f.Current.SequenceEqual(richSource?new[]{"undo-private","undo-html","undo-text"}:["undo-private","undo-text"]),"no partial output "+point);
+        }
+        foreach(var point in new[]{"undo-private","undo-html","undo-text","undo-clear"})
+        {
+            var f=new Sink();f.Failures.UnionWith(["text",point]);
+            Require(Transfer.Commit(f,true,true)==WriteState.Failed,"rollback error "+point);
+            Require(f.Events.Contains("undo-text"),"last recovery attempt "+point);
+        }
+        var same=new Fake();
+        var session=new Session(same,()=>same.Time){Enabled=true};
+        same.OnCommit=x=>x.Window=x.Window with {Control=100};
+        Require(!session.Prepare()&&same.Writes==0,"child focus changed");
+        same.OnCommit=x=>x.Time+=100;
+        Require(!session.Prepare()&&same.Writes==0,"late commit");
+        same.OnCommit=x=>x.Owner++;
+        Require(!session.Prepare()&&same.Writes==0,"owner changed during commit");
+        same.OnCommit=null;same.Fail=WriteState.RolledBack;
+        Require(!session.Prepare()&&!session.Busy&&session.TakeNotice()==Warning.Recovered,"recovered write");
+        same.Fail=null;
+        Require(session.Prepare()&&same.Html!.Contains("<h1"),"prepared html");
+        same.Fail=WriteState.RolledBack;session.Tick(true);
+        Require(session.Busy,"rollback receipt supports retry");
+        same.Fail=null;session.Tick(true);
+        Require(!session.Busy&&same.Text=="# Heading","retry restored source");
+        var staged=new Fake();
+        Require(!new Session(staged,()=>0){Enabled=true}.Prepare(staged.Current)&&staged.Reads==0,"manual override honored");
+        var bad=new Fake{Fail=WriteState.Failed};
+        var failure=new Session(bad,()=>0){Enabled=true};
+        Require(!failure.Prepare()&&failure.TakeNotice()==Warning.WriteFailed&&!failure.Busy,"critical failure reported");
+        var stopped=new Fake();
+        var closing=new Session(stopped,()=>stopped.Time){Enabled=true};
+        Require(closing.Prepare(),"disable setup");
+        closing.Enabled=false;closing.Tick(true);
+        Require(stopped.Text=="# Heading"&&!closing.Busy,"disable restored");
+        var noStamp=new Fake();
+        var blocked=new Session(noStamp,()=>noStamp.Time){Enabled=true};
+        Require(blocked.Prepare(),"unreadable stamp setup");
+        var saved=noStamp.Version;
+        noStamp.Version=0;blocked.Tick(true);
+        Require(blocked.Busy&&noStamp.Writes==1,"temporary API error never clobbers");
+        noStamp.Version=saved;blocked.Tick(true);
+        Require(!blocked.Busy&&noStamp.Writes==2,"version recovered");
+
+        // Work released after timeout must never obtain write authority.
+        using var reached=new ManualResetEventSlim();
+        using var release=new ManualResetEventSlim();
+        using var finished=new ManualResetEventSlim();
+        var slow=new Fake{OnRead=_=>{reached.Set();release.Wait(TimeSpan.FromSeconds(2));finished.Set();}};
+        var perf=new ReadBudget();
+        var timed=new Session(slow,()=>Environment.TickCount64,perf){Enabled=true};
+        Require(!timed.Prepare(),"slow native reader bypass");
+        Require(reached.Wait(TimeSpan.FromSeconds(2)),"slow reader started");
+        Require(!timed.Prepare()&&slow.Reads==1,"no second job while delayed read held");
+        slow.Version++;slow.Text="# Replacement";release.Set();
+        Require(finished.Wait(TimeSpan.FromSeconds(2)),"worker released");
+        Require(SpinWait.SpinUntil(()=>perf.Run(()=>new object(),new Deadline(()=>Environment.TickCount64,Environment.TickCount64+100))!=null,2000),"worker quiescent");
+        Require(slow.Writes==0&&slow.Text=="# Replacement"&&!timed.Busy,"expired result discarded");
+        Console.WriteLine($"Transaction checks {count} passed");
+        return count;
+    }
+}

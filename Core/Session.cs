@@ -1,18 +1,60 @@
 namespace PasteLens;
 
-public readonly record struct Focus(nint Window, uint Process, string Name);
-public record Clip(uint Version, string Text, bool Simple, string Formats);
+public readonly record struct Focus(nint Window, uint Process, string Name, nint Control = 0);
+public readonly record struct Stamp(uint Version, nint Owner)
+{
+    public bool Valid => Version != 0;
+}
+
+public sealed record Clip(Stamp Stamp, string Text, bool Simple, string Formats, string? GeneratedHtml = null);
+public readonly record struct Deadline(Func<long> Clock, long Until)
+{
+    public int Remaining => (int)Math.Clamp(Until - Clock(), 0, int.MaxValue);
+    public bool Expired => Remaining == 0;
+}
+public sealed record Change(Clip Before, Payload After, Focus? Target = null, Deadline? Deadline = null);
+public enum WriteState { Unavailable, Changed, Applied, RolledBack, Failed }
+public readonly record struct WriteResult(WriteState State, Stamp Stamp = default)
+{
+    public bool Success => State == WriteState.Applied && Stamp.Valid;
+}
+
 public interface IDesktop
 {
     Focus Active();
-    Clip? Read();
-    // Compare sequence and focus under the clipboard lock before replacing.
-    uint Replace(uint expected, Payload data, Focus? target);
-    uint Version { get; }
+    Clip? Read(bool simpleOnly = false);
+    // Recheck stamp, expected content, focus and deadline with the clipboard open.
+    WriteResult Replace(Change change);
+    Stamp Current { get; }
 }
-public sealed class Session(IDesktop desktop, Func<long> now)
+
+public enum Warning { None, RestoreExpired, WriteFailed, Recovered }
+
+// An abandoned job may finish reading or converting, but it never receives a write method.
+public sealed class ReadBudget
 {
-    (Clip Original, uint Version, long Due)? pending;
+    int occupied;
+    public T? Run<T>(Func<T?> job, Deadline limit) where T : class
+    {
+        if (limit.Expired || Interlocked.CompareExchange(ref occupied, 1, 0) != 0) return null;
+        var task = Task.Run(() =>
+        {
+            try { return limit.Expired ? null : job(); }
+            catch (Exception) { return null; }
+            finally { Volatile.Write(ref occupied, 0); }
+        });
+        return task.Wait(limit.Remaining) && !limit.Expired ? task.Result : null;
+    }
+}
+
+// Single writer. Only the read/convert stage can run on a worker.
+// Keep a source only until the corresponding temporary clipboard is restored, replaced or expired.
+public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker = null, Func<bool>? permitted = null)
+{
+    sealed record Lease(string Original, Clip Temporary, Focus Destination, long Due, long Expiry);
+    Lease? pending;
+    bool processing;
+    const int RestoreAfter = 1350, RetryWindow = 10000, MaxPrepareMs = 35;
     public static Target? Detect(string name) => name.ToLowerInvariant() switch
     {
         "winword" => Target.Word,
@@ -23,36 +65,124 @@ public sealed class Session(IDesktop desktop, Func<long> now)
     };
     public bool Busy => pending != null;
     public bool Enabled { get; set; }
+    public Warning Notice { get; private set; }
+    public Warning TakeNotice()
+    {
+        var value = Notice;
+        Notice = Warning.None;
+        return value;
+    }
+
     public void Tick(bool force = false)
     {
-        if (pending is not { } p) return;
-        if (desktop.Version != p.Version) { pending = null; return; }
-        if (!force && now() < p.Due) return;
-        if (desktop.Replace(p.Version, new(p.Original.Text, null, []), null) != 0) pending = null;
+        if (processing) return;
+        processing = true;
+        try { Restore(force); }
+        catch (Exception) { ExpireIfNecessary(); }
+        finally { processing = false; }
     }
-    public bool Prepare()
+    void ExpireIfNecessary()
     {
-        if (!Enabled) return false;
-        if (Busy)
+        if (pending != null && now() >= pending.Expiry)
         {
-            Tick(true);
-            if (Busy) return false;
+            pending = null;
+            Notice = Warning.RestoreExpired;
         }
-        long start = now();
+    }
+    void Restore(bool force)
+    {
+        if (pending is not { } p) return;
+        var current = desktop.Current;
+        if (current.Valid && current != p.Temporary.Stamp) { pending = null; return; }
+        ExpireIfNecessary();
+        if (!current.Valid || pending == null || (!force && now() < p.Due)) return;
+        var result = desktop.Replace(new(p.Temporary, new(p.Original, null, [])));
+        switch (result.State)
+        {
+            case WriteState.Applied:
+            case WriteState.Changed:
+                pending = null;
+                break;
+            case WriteState.Failed:
+                pending = null;
+                Notice = Warning.WriteFailed;
+                break;
+            case WriteState.RolledBack:
+                if (result.Stamp.Valid)
+                    pending = p with { Temporary = p.Temporary with { Stamp = result.Stamp } };
+                else { pending = null; Notice = Warning.RestoreExpired; }
+                break;
+        }
+    }
+    public bool Prepare(Stamp? staged = null)
+    {
+        if (!Enabled || processing || permitted?.Invoke() == false) return false;
+        processing = true;
+        try { return OnPaste(staged); }
+        catch (Exception) { return false; }
+        finally { processing = false; }
+    }
+    bool OnPaste(Stamp? staged)
+    {
+        var deadline = new Deadline(now, now() + MaxPrepareMs);
+        var stamp = desktop.Current;
+        if (!stamp.Valid || stamp == staged) return false;
         var focus = desktop.Active();
-        if (Detect(focus.Name) is not Target mode || focus.Window == 0) return false;
-        if (desktop.Read() is not { Simple: true } clip || clip.Text.Length is 0 or > 12000) return false;
-        var doc = Reader.Read(clip.Text, false);
-        if (doc.Notes.Any(note => !note.StartsWith("Terminal colour"))) return false;
-        bool structured = doc.Blocks.Any(b => b is Grid or Code or Line { Level: > 0 } or Line { Marker.Length: > 0 });
-        if (!structured && !clip.Text.Contains("**") && !clip.Text.Contains("](")) return false;
-        if (mode == Target.Excel && doc.Blocks.Any(b => b is not Grid and not Line { Text: "" })) return false;
-        var data = Writer.Make(clip.Text, mode, false);
-        if (data.Html == null && data.Text == clip.Text || now() - start > 35 || desktop.Active() != focus) return false;
-        uint version = desktop.Replace(clip.Version, data, focus);
-        if (version == 0) return false;
-        pending = (clip, version, now() + 1350);
+        if (pending is { } p)
+        {
+            if (stamp == p.Temporary.Stamp && p.Destination == focus && now() < p.Expiry)
+            {
+                // A second press can consume the same payload. Do not churn the clipboard.
+                pending = p with { Due = now() + RestoreAfter, Expiry = now() + RetryWindow };
+                return false;
+            }
+            if (stamp != p.Temporary.Stamp) pending = null;
+            else
+            {
+                Restore(true);
+                if (Busy) return false;
+                // The source may have been recopied during restoration.
+                stamp = desktop.Current;
+                if (!stamp.Valid || stamp.Owner != p.Temporary.Stamp.Owner) return false;
+            }
+        }
+        if (focus.Window == 0 || Detect(focus.Name) is not Target mode || deadline.Expired) return false;
+        Change? ReadAndConvert()
+        {
+            if (deadline.Expired || desktop.Current != stamp ||
+                desktop.Read(true) is not { Simple: true } clip || clip.Stamp != stamp ||
+                deadline.Expired || clip.Text.Length is 0 or > 12000) return null;
+            var data = Automatic.Convert(clip.Text, mode);
+            return data == null ? null : new(clip, data, focus, deadline);
+        }
+        Change? change = worker == null ? ReadAndConvert() : worker.Run(ReadAndConvert, deadline);
+        if (change == null || !Enabled || deadline.Expired || desktop.Active() != focus ||
+            desktop.Current != stamp || deadline.Expired || permitted?.Invoke() == false) return false;
+        var result = desktop.Replace(change);
+        if (!result.Success)
+        {
+            if (result.State == WriteState.Failed) Notice = Warning.WriteFailed;
+            if (result.State == WriteState.RolledBack) Notice = Warning.Recovered;
+            return false;
+        }
+        var temporary = new Clip(result.Stamp, change.After.Text, true, "PasteLens", change.After.Html);
+        pending = new(change.Before.Text, temporary, focus, now() + RestoreAfter, now() + RetryWindow);
         return true;
+    }
+}
+
+public static class Automatic
+{
+    public static Payload? Convert(string text, Target mode)
+    {
+        if (text.Length is 0 or > 12000) return null;
+        var doc = Reader.Read(text, false);
+        if (doc.Notes.Any(note => !note.StartsWith("Terminal colour", StringComparison.Ordinal))) return null;
+        bool structured = doc.Blocks.Any(b => b is Grid or Code or Line { Level: > 0 } or Line { Marker.Length: > 0 });
+        if (!structured && !text.Contains("**") && !text.Contains("](")) return null;
+        if (mode == Target.Excel && doc.Blocks.Any(b => b is not Grid and not Line { Text: "" })) return null;
+        var data = Writer.Make(text, mode, false);
+        return data.Html == null && data.Text == text ? null : data;
     }
 }
 

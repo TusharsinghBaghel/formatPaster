@@ -1,119 +1,178 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+
 namespace PasteLens;
 
-sealed class Desktop(nint owner) : IDesktop
+// Clipboard IO is isolated here. Read is also used by a time-limited worker. Only the tray
+// thread can call Replace, with an owned message window and a fully prepared transaction.
+internal sealed class Desktop(nint owner) : IDesktop
 {
     const string U = "user32.dll", K = "kernel32.dll";
+    const uint UnicodeText = 13;
     [DllImport(U)] internal static extern nint GetForegroundWindow();
     [DllImport(U)] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    [DllImport(U)] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+    [DllImport(U)] static extern bool ClientToScreen(nint hwnd, ref Point point);
     [DllImport(U)] static extern bool OpenClipboard(nint hwnd);
     [DllImport(U)] static extern bool CloseClipboard();
     [DllImport(U)] static extern bool EmptyClipboard();
+    [DllImport(U)] static extern nint GetClipboardOwner();
     [DllImport(U)] static extern uint GetClipboardSequenceNumber();
     [DllImport(U)] static extern nint GetClipboardData(uint id);
     [DllImport(U)] static extern nint SetClipboardData(uint id, nint handle);
-    [DllImport(U)] static extern uint EnumClipboardFormats(uint id);
-    [DllImport(U)] static extern int CountClipboardFormats();
+    [DllImport(U, SetLastError = true)] static extern uint EnumClipboardFormats(uint id);
     [DllImport(U, CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
     [DllImport(K)] static extern nint GlobalAlloc(uint flags, nuint bytes);
     [DllImport(K)] static extern nint GlobalFree(nint handle);
     [DllImport(K)] static extern nint GlobalLock(nint handle);
     [DllImport(K)] static extern bool GlobalUnlock(nint handle);
     [DllImport(K)] static extern nuint GlobalSize(nint handle);
-    public uint Staged { get; set; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiInfo
+    {
+        public int Size, Flags;
+        public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+
     readonly uint privateFormat = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
     readonly uint html = RegisterClipboardFormat("HTML Format");
     readonly uint rtf = RegisterClipboardFormat("Rich Text Format");
-    public uint Version => GetClipboardSequenceNumber();
+    public Stamp Current
+    {
+        get
+        {
+            var before = GetClipboardSequenceNumber();
+            var window = GetClipboardOwner();
+            return GetClipboardSequenceNumber() == before ? new(before, window) : default;
+        }
+    }
     public Focus Active()
     {
         var window = GetForegroundWindow();
-        GetWindowThreadProcessId(window, out uint pid);
+        if (window == 0) return default;
+        uint thread = GetWindowThreadProcessId(window, out uint pid);
+        var info = new GuiInfo { Size = Marshal.SizeOf<GuiInfo>() };
+        if (thread == 0 || pid == 0 || !GetGUIThreadInfo(thread, ref info) ||
+            info.Focus == 0 || info.Active != window || info.MenuOwner != 0 || info.MoveSize != 0) return default;
         using var process = Process.GetProcessById((int)pid);
-        return new(window, pid, process.ProcessName);
+        return new(window, pid, process.ProcessName, info.Focus);
     }
-    static string? Unicode()
+
+    public static Point Anchor()
     {
-        var h = GetClipboardData(13);
+        var info = new GuiInfo { Size = Marshal.SizeOf<GuiInfo>() };
+        if (GetGUIThreadInfo(0, ref info) && info.Caret != 0)
+        {
+            Point caret = new(info.Left, info.Bottom);
+            if (ClientToScreen(info.Caret, ref caret)) return caret;
+        }
+        return Cursor.Position;
+    }
+
+    static string? Unicode(int maxUnits)
+    {
+        var h = GetClipboardData(UnicodeText);
         if (h == 0) return null;
         var size = GlobalSize(h);
-        if (size is < 2 or > 410000) return null;
+        // HGLOBAL can include allocator padding. Never scan an unbounded or unterminated block.
+        if (size < 2 || size > (nuint)(maxUnits * 2 + 8192)) return null;
         var ptr = GlobalLock(h);
         if (ptr == 0) return null;
         try
         {
-            string value = Marshal.PtrToStringUni(ptr, (int)size / 2);
+            string value = Marshal.PtrToStringUni(ptr, Math.Min((int)size / 2, maxUnits + 1));
             int end = value.IndexOf('\0');
-            return end is < 0 or > 200000 ? null : value[..end];
+            return end < 0 ? null : value[..end];
         }
         finally { GlobalUnlock(h); }
     }
-    public Clip? Read()
+
+    public Clip? Read(bool simpleOnly = false)
     {
-        if (!OpenClipboard(owner)) return null;
+        // Opening with NULL is read-only here. No format is requested until the metadata check.
+        if (!OpenClipboard(0)) return null;
         try
         {
+            var stamp = Current;
             var ids = new HashSet<uint>();
             for (uint id = EnumClipboardFormats(0); id != 0; id = EnumClipboardFormats(id))
                 if (!ids.Add(id) || ids.Count > 128) return null;
-            if (!ids.Contains(13) || ids.Count != CountClipboardFormats()) return null;
-            var value = Unicode();
-            if (value == null) return null;
-            bool simple = ids.All(x => x is 1 or 7 or 13 or 16 || x == privateFormat);
-            return new(Version, value, simple, "Unicode" + (ids.Contains(html) ? " + HTML" : "") + (ids.Contains(rtf) ? " + RTF" : "") + (simple ? "" : " • multiple formats"));
+            if (Marshal.GetLastPInvokeError() != 0 || !ids.Contains(UnicodeText) || !stamp.Valid) return null;
+            // Respect exclusion markers from password managers and other applications.
+            bool simple = ids.All(x => x is 1 or 7 or UnicodeText or 16 || x == privateFormat && stamp.Owner == owner);
+            if (simpleOnly && !simple) return null;
+            var value = Unicode(simpleOnly ? 12000 : 200000);
+            if (value == null || stamp != Current) return null;
+            return new(stamp, value, simple, "Unicode" + (ids.Contains(html) ? " + HTML" : "") +
+                (ids.Contains(rtf) ? " + RTF" : "") + (simple ? "" : " • multiple formats"));
         }
         finally { CloseClipboard(); }
     }
-    static nint Allocate(byte[] data)
+
+    // No allocation, rendering or focus query is performed after the irreversible clear.
+    sealed class Batch(uint exclude, uint htmlId) : ITransfer, IDisposable
     {
-        nint h = GlobalAlloc(2, (nuint)data.Length);
-        if (h == 0) return 0;
-        var ptr = GlobalLock(h);
-        if (ptr == 0) { GlobalFree(h); return 0; }
-        try { Marshal.Copy(data, 0, ptr, data.Length); }
-        finally { GlobalUnlock(h); }
-        return h;
+        readonly nint[,] handles = new nint[2, 3];
+        static nint Allocate(byte[] bytes)
+        {
+            nint h = GlobalAlloc(0x0042, (nuint)bytes.Length); // movable, zero-initialized
+            if (h == 0) return 0;
+            var ptr = GlobalLock(h);
+            if (ptr == 0) { GlobalFree(h); return 0; }
+            try { Marshal.Copy(bytes, 0, ptr, bytes.Length); }
+            finally { GlobalUnlock(h); }
+            return h;
+        }
+        public bool Prepare(int slot, string text, string? rich)
+        {
+            if (exclude == 0 || (rich != null && htmlId == 0)) return false;
+            handles[slot, (int)Part.Private] = Allocate(new byte[4]);
+            handles[slot, (int)Part.Text] = Allocate(Encoding.Unicode.GetBytes(text + "\0"));
+            if (rich != null) handles[slot, (int)Part.Html] = Allocate(Encoding.UTF8.GetBytes(Writer.ClipboardHtml(rich) + "\0"));
+            return handles[slot, (int)Part.Private] != 0 && handles[slot, (int)Part.Text] != 0 &&
+                (rich == null || handles[slot, (int)Part.Html] != 0);
+        }
+        public bool Clear(bool rollback) => EmptyClipboard();
+        public bool Send(Part part, bool rollback)
+        {
+            uint id = part switch { Part.Private => exclude, Part.Html => htmlId, _ => UnicodeText };
+            ref var h = ref handles[rollback ? 1 : 0, (int)part];
+            if (h == 0 || SetClipboardData(id, h) == 0) return false;
+            h = 0; // The OS owns the handle now.
+            return true;
+        }
+        public void Dispose()
+        {
+            foreach (var h in handles) if (h != 0) GlobalFree(h);
+        }
     }
-    static bool Put(uint id, ref nint h)
+
+    public WriteResult Replace(Change change)
     {
-        if (SetClipboardData(id, h) == 0) return false;
-        h = 0; return true;
-    }
-    public uint Replace(uint expected, Payload data, Focus? target)
-    {
-        nint text = 0, rich = 0, rollback = 0, privacy = 0;
-        bool opened = false;
+        var expected = change.Before;
+        if (owner == 0 || !expected.Stamp.Valid || expected.Stamp != Current || change.Deadline?.Expired == true)
+            return new(WriteState.Changed);
+        using var batch = new Batch(privateFormat, html);
+        if (!batch.Prepare(0, change.After.Text, change.After.Html) ||
+            !batch.Prepare(1, expected.Text, expected.GeneratedHtml)) return new(WriteState.Unavailable);
+        if (!OpenClipboard(owner)) return new(WriteState.Unavailable);
+        WriteState state;
         try
         {
-            privacy = Allocate(new byte[4]);
-            if (privacy == 0 || privateFormat == 0) return 0;
-            text = Allocate(Encoding.Unicode.GetBytes(data.Text + "\0"));
-            if (data.Html != null)
-            {
-                rich = Allocate(Encoding.UTF8.GetBytes(Writer.ClipboardHtml(data.Html) + "\0"));
-                if (rich == 0 || html == 0) return 0;
-            }
-            if (text == 0 || expected == 0 || !(opened = OpenClipboard(owner)) || Version != expected) return 0;
-            var prior = Unicode();
-            if (prior == null) return 0;
-            rollback = Allocate(Encoding.Unicode.GetBytes(prior + "\0"));
-            if (rollback == 0 || Version != expected || target != null && Active() != target || !EmptyClipboard()) return 0;
-            if (!Put(privateFormat, ref privacy) || !Put(13, ref text) || rich != 0 && !Put(html, ref rich))
-            {
-                // Keep the exclusion flag in place on a partial write.
-                Put(13, ref rollback); return 0;
-            }
-            return Version;
+            if (expected.Stamp != Current || Unicode(expected.Text.Length) != expected.Text ||
+                change.Target is { } target && Active() != target || expected.Stamp != Current ||
+                change.Deadline?.Expired == true) return new(WriteState.Changed);
+            state = Transfer.Commit(batch, change.After.Html != null, expected.GeneratedHtml != null);
         }
-        finally
-        {
-            if (opened) CloseClipboard();
-            if (privacy != 0) GlobalFree(privacy);
-            if (text != 0) GlobalFree(text);
-            if (rich != 0) GlobalFree(rich);
-            if (rollback != 0) GlobalFree(rollback);
-        }
+        finally { CloseClipboard(); }
+        if (state is WriteState.Unavailable or WriteState.Failed) return new(state);
+        // Windows can synthesize text formats while closing. Sample the receipt after close
+        // and only accept the stamp if this message window still owns the clipboard.
+        var receipt = Current;
+        if (!receipt.Valid) return new(WriteState.Failed);
+        return receipt.Owner == owner ? new(state, receipt) : new(WriteState.Changed);
     }
 }

@@ -1,20 +1,47 @@
 using PasteLens;
-class Fake : IDesktop
+
+internal sealed class Fake : IDesktop
 {
     public long Time;
-    public nint Owner=100; public Action<Fake>? OnRead; public int FocusDelay;
-    public Focus Window = new(1, 42, "WINWORD");
+    public nint Owner = 100;
+    public Action<Fake>? OnRead;
+    public Action<Fake>? OnCommit {get;set;}
+    public int FocusDelay;
+    public Focus Window = new(1, 42, "WINWORD", 2);
     public uint Version { get; set; } = 1;
+    public Stamp Current => new(Version, Owner);
     public string Text = "# Heading";
     public bool Locked, Simple = true, Switch, Change;
     public int Reads, Writes, Delay;
-    public Focus Active(){Time+=FocusDelay;return Window;}
-    public Clip? Read() { Time += Delay; Reads++; OnRead?.Invoke(this); return Locked ? null : new(Version, Text, Simple, "Unicode"); }
-    public uint Replace(uint expected, Payload data, Focus? target)
+    public string? Html {get;set;}
+    public WriteState? Fail {get;set;}
+    public Focus Active() { Time += FocusDelay; return Window; }
+    public Clip? Read(bool simpleOnly=false)
     {
+        Time += Delay;
+        Reads++;
+        OnRead?.Invoke(this);
+        return Locked || simpleOnly && !Simple ? null : new(Current, Text, Simple, "Unicode");
+    }
+    public WriteResult Replace(Change change)
+    {
+        OnCommit?.Invoke(this);
         if (Change) Version++;
         if (Switch) Window = default;
-        if (Locked || expected != Version || target != null && Window != target) return 0;
-        Writes++; Text = data.Text; return ++Version;
+        if (Locked) return new(WriteState.Unavailable);
+        if (!Current.Valid || change.Before.Stamp != Current || change.Before.Text != Text ||
+            change.Target != null && Window != change.Target || change.Deadline?.Expired == true)
+            return new(WriteState.Changed);
+        if (Fail is {} failure)
+        {
+            if(failure==WriteState.RolledBack)Version++;
+            return new(failure, Current);
+        }
+        Writes++;
+        Text = change.After.Text;
+        Html = change.After.Html;
+        Owner=101;
+        Version++;
+        return new(WriteState.Applied, Current);
     }
 }

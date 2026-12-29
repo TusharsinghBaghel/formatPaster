@@ -3,7 +3,7 @@ from pathlib import Path
 import re,sys
 desk=Path('Desk')
 sources='\n'.join(f.read_text() for f in sorted(desk.glob('*.cs')))
-tray=(desk/'Program.cs').read_text()
+tray=(desk/'Program.cs').read_text()+'\n'+(desk/'Seamless.cs').read_text()
 desktop=(desk/'Desktop.cs').read_text()
 view=(desk/'Preview.cs').read_text()
 cli=Path("Cli/Program.cs").read_text()
@@ -18,12 +18,12 @@ checks={
  "ownership check":'GetClipboardOwner' in desktop,
  "no large clipboard expansion in CLI":'ReadToEnd(' not in cli,
  "no Paste Special shortcut collision":'0x4003, 86' not in tray and 'Ctrl+Alt+V' not in tray,
- "Word publishes HTML before text": 'Put(html' in desktop and desktop.find("Put(html")<desktop.find("Put(13"),
+ "Word publishes HTML before text": 'Transfer.Commit(' in desktop and 0<=core.find('Send(Part.Html, false)')<core.find('Send(Part.Text, false)'),
  "no eager payload read for rich/unsupported copy":'simpleOnly' in desktop and 'if (simpleOnly' in desktop,
  "single cancel path in modeless preview":'cancel.Click' in view or 'Keys.Escape' in view,
  "bounded work before side effects":'Deadline' in core and 'Deadline' in desktop,
  "restoration does not reread arbitrarily sized temporary output": 'var prior = Unicode();' not in desktop,
- "no blocking conversion callback":'session.Prepare()' not in tray,
+ "no blocking conversion callback":'new ReadBudget()' in tray and 'new Thread(Pump)' in tray and 'Writer.' not in tray.split('nint Observe(')[1].split('return CallNextHookEx')[0],
  "no startup balloon when shortcut available":'Notice(registered ?' not in tray,
 }
 for name,ok in checks.items():

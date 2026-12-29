@@ -1,4 +1,5 @@
 using PasteLens;
+if(args.Contains("--transactions")){Transactions.Run();return;}
 if(args.Contains("--audit")){Environment.ExitCode=Audit.Run()==0?0:1;return;}
 int count = 0;
 void Assert(bool ok, string label) { count++; if (!ok) throw new Exception(label); }
