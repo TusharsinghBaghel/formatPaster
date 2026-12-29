@@ -1,48 +1,112 @@
-"""Clean release build and private ZIP packaging. Requires Python 3.10+, .NET SDK."""
-import hashlib, os, json, subprocess, tempfile, zipfile
+"""Clean release build. Python 3.10+, Microsoft .NET SDK, no Git dependency."""
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
 
-def run(*args):
-    subprocess.run(args, check=True)
+ROOT=Path(__file__).resolve().parent
+OUT=ROOT/'out'
+DOCS=['START HERE.txt','README.md','TESTS.md','CHANGELOG.md','WINDOWS.md','PERFORMANCE.md','sample.md']
+SUBPROJECTS=['Core','Cli','Desk','Check','Bench','WindowsCheck']
+PYTHON=['verify.py','build.py','inspect_release.py','interop.py','tray_icon.py']
+env={**os.environ,'DOTNET_CLI_TELEMETRY_OPTOUT':'1','DOTNET_NOLOGO':'1','PYTHONUTF8':'1'}
 
-def archive(name, paths):
-    dest=Path('out')/name
+def run(folder,*args):
+    subprocess.run(args,cwd=folder,env=env,check=True)
+
+def archive(dest,files):
+    entries=sorted(files,key=lambda pair:pair[1])
+    if len(set(entry.lower() for _,entry in entries))!=len(entries):
+        raise ValueError("Duplicate archive paths")
     with zipfile.ZipFile(dest,'w') as z:
-        for item,entry in sorted(paths,key=lambda x:x[1]):
+        for item,entry in entries:
             info=zipfile.ZipInfo('PasteLens/'+entry)
             info.create_system=0
             info.external_attr=32
             z.writestr(info,item.read_bytes(),compress_type=zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(dest) as z:
-        assert z.testzip() is None
-        assert len(z.namelist())==len(set(z.namelist()))
-    print(dest, hashlib.sha256(dest.read_bytes()).hexdigest())
+        if z.testzip() is not None: raise ValueError("Corrupt ZIP")
+        if len(z.namelist())!=len(entries): raise ValueError("Missing release entry")
+    print(dest.name,len(entries),'entries',hashlib.sha256(dest.read_bytes()).hexdigest(),flush=True)
 
-Path('out').mkdir(exist_ok=True)
-run('dotnet','run','-c','Release','--project','Check')
-run('dotnet','build','Cli','-c','Release')
-run(os.sys.executable,'verify.py')
-with tempfile.TemporaryDirectory() as tmp:
-    folder=Path(tmp)/'win'
-    run('dotnet','publish','Desk','-c','Release','-r','win-x64','--self-contained','true','-o',str(folder))
-    exe=(folder/'PasteLens.exe').read_bytes()
-    pe=int.from_bytes(exe[60:64],'little')
-    assert exe[:2]==b'MZ' and exe[pe:pe+6]==b'PE\0\0\x64\x86'
+def verify_pe(path,subsystem):
+    raw=path.read_bytes()
+    offset=int.from_bytes(raw[60:64],'little')
+    assert raw[:2]==b'MZ' and raw[offset:offset+6]==b'PE\0\0\x64\x86',path
+    assert struct.unpack_from('<H',raw,offset+24+68)[0]==subsystem,path
+    return raw
+
+def build(source,work,interop):
+    # Never build against a stale obj/ or bin/. All inputs come from the allowlist.
+    run(source,sys.executable,'inspect_release.py')
+    run(source,'dotnet','run','--project','Check','-c','Release')
+    run(source,'dotnet','build','Cli','-c','Release')
+    run(source,sys.executable,'verify.py')
+    if interop: run(source,sys.executable,'interop.py')
+    run(source,'dotnet','build','Bench','-c','Release')
+    app,lab=work/'app',work/'lab'
+    for project,folder in [('Desk',app),('WindowsCheck',lab)]:
+        run(source,'dotnet','publish',project,'-c','Release','-r','win-x64','--self-contained','true','-o',str(folder))
+    exe=verify_pe(app/'PasteLens.exe',2)
+    verify_pe(lab/'PasteLens.Checks.exe',3)
+    icon=(source/'Desk/PasteLens.ico').read_bytes()
+    count=struct.unpack_from('<H',icon,4)[0]
+    assert count==9
+    for i in range(count):
+        size,start=struct.unpack_from('<II',icon,6+i*16+8)
+        assert icon[start:start+size] in exe,"App icon missing"
     for f in ['coreclr.dll','System.Windows.Forms.dll','PasteLens.dll','Core.dll','PasteLens.runtimeconfig.json']:
-        assert (folder/f).stat().st_size
-    packages=Path(subprocess.check_output(['dotnet','nuget','locals','global-packages','--list'],text=True).strip().split(': ',1)[1])
-    items=[(p,'app/'+p.relative_to(folder).as_posix()) for p in folder.rglob('*') if p.is_file() and p.suffix!='.pdb']
-    version=json.loads((folder/'PasteLens.runtimeconfig.json').read_text())['runtimeOptions']['includedFrameworks'][0]['version']
-    for pack in ['netcore','windowsdesktop']:
-        root=packages/('microsoft.'+pack+'.app.runtime.win-x64')/version
-        for f in root.iterdir():
-            if f.name.upper().startswith(('LICENSE','THIRD-PARTY')):
-                items.append((f,'licenses/'+pack+'-'+f.name))
-    for f in ['README.md','TESTS.md','sample.md']:
-        items.append((Path(f),f))
-    archive('PasteLens-rc1-win-x64.zip',items)
-src=[Path(f) for f in ['.gitignore','README.md','TESTS.md','sample.md','global.json','Directory.Build.props','verify.py','build.py']]
-for project in ['Core','Cli','Desk','Check']:
-    for pattern in ['*.cs','*.csproj']:
-        src.extend(Path(project).glob(pattern))
-archive('PasteLens-rc1-source.zip',[(f,f.as_posix()) for f in src])
+        assert (app/f).stat().st_size
+        assert (app/f).read_bytes()==(lab/f).read_bytes(),f+' differs in the Windows test host'
+    for suffix in ['.dll','.exe','.deps.json','.runtimeconfig.json']:
+        name='PasteLens.Checks'+suffix
+        shutil.copyfile(lab/name,app/name)
+    items=[(p,'app/'+p.relative_to(app).as_posix()) for p in app.rglob('*') if p.is_file() and p.suffix!='.pdb']
+    packages=Path(subprocess.check_output(['dotnet','nuget','locals','global-packages','--list'],
+        cwd=source,env=env,text=True).strip().split(': ',1)[1])
+    manifests=json.loads((app/'PasteLens.runtimeconfig.json').read_text(encoding='utf-8'))['runtimeOptions']
+    for framework in manifests['includedFrameworks']:
+        pack=framework['name'].lower()+'.runtime.win-x64'
+        root=packages/pack/framework['version']
+        notices=[p for p in root.iterdir() if p.name.upper().startswith(('LICENSE','THIRD-PARTY'))]
+        assert notices,pack
+        items.extend((p,'licenses/'+pack+'-'+p.name) for p in notices)
+    items.extend((source/f,f) for f in DOCS)
+    return items
+
+def main():
+    if not __debug__ or os.environ.get('PYTHONOPTIMIZE'):
+        raise RuntimeError("Checks require Python assertion mode")
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--with-libreoffice',action='store_true',help='Also import synthetic HTML/TSV with soffice')
+    args=parser.parse_args()
+    files=[Path(f) for f in DOCS+PYTHON+['.gitignore','global.json','Directory.Build.props','Desk/PasteLens.ico']]
+    for project in SUBPROJECTS:
+        for pattern in ['*.cs','*.csproj']:
+            files.extend(path.relative_to(ROOT) for path in (ROOT/project).glob(pattern))
+    OUT.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='pl-') as tmp:
+        work=Path(tmp)
+        source=work/'src'
+        for f in files:
+            dest=source/f
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(ROOT/f,dest)
+        binary=build(source,work,args.with_libreoffice)
+        # Assemble only after all tests and both target builds have succeeded.
+        a,b=work/'PasteLens-rc2-win-x64.zip',work/'PasteLens-rc2-source.zip'
+        archive(a,binary)
+        archive(b,[(source/f,f.as_posix()) for f in files])
+        for path in (a,b):
+            shutil.copyfile(path,OUT/path.name)
+            if path.read_bytes()!=(OUT/path.name).read_bytes(): raise OSError("Copy mismatch")
+
+if __name__=='__main__':
+    main()

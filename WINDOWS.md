@@ -1,0 +1,33 @@
+# Windows verification script
+
+**Status pending.** The Windows executables were cross-built on Linux. Record actual results before treating RC2 as validated on Windows. Allow about 10–15 minutes. Use a local disposable account, blank files and an unsent draft. Avoid real commands, production spreadsheets and private clipboard items.
+
+Record Windows build, architecture, display scaling, app versions, input language and paste settings. Extract the entire ZIP. Exit older PasteLens instances first. Stay at normal user privilege. If the unsigned executable is blocked, follow device policy.
+
+## Optional automated checks on Windows
+
+From the extracted PasteLens directory in Command Prompt, with the tray utility closed, run the two commands separately.
+
+```text
+app\PasteLens.Checks.exe --ui
+app\PasteLens.Checks.exe --clipboard
+```
+
+The first opens and closes a small synthetic preview. Expected output is **10 checks passed**, including profile changes, HTML source, guarded TSV, accessibility names, screen placement and cancel. It does not read or write the real clipboard.
+
+The second is for an **empty disposable Windows clipboard only**. It refuses a nonempty clipboard, with exit code 3 for a skip. No need to clear valuable material. The test takes ownership of the empty clipboard, writes only its synthetic fixture, checks focus refusal, contention, Unicode, CF_HTML byte boundaries and priority, replacement, restoration and stale sequence refusal. It clears only the matching test-owned version on success. Expected output is **13 checks passed**. An interrupted run can leave test data. A nonzero failure code or skipped run is not a pass. Neither command drives physical keys or starts Word, Excel or WhatsApp.
+
+## Manual entry point
+
+1. **Launch and bypass.** Run `app\PasteLens.exe`. Expect a single blue-and-green tray icon and no main window. Run it again and verify the icon count stays one. Seamless mode starts unchecked. Copy `# Heading` from a plain editor into another plain editor with Ctrl+V. Expect the original hashes. Verify Office Ctrl+Alt+V still opens its own Paste Special where supported.
+2. **Preview and cancellation.** Open sample.md as raw text. Copy everything. In a blank Word document press Ctrl+Alt+Shift+V. Expect a small modeless preview near the caret or pointer. Word should be selected if recognized. Confirm the first line reads `Delivery notes 🚀`. Use Alt+H and find `<h1`, `<table` and `<td`. Use Escape, then paste normally into a plain editor. Expect the unmodified source including hashes and pipes. If the shortcut is occupied, use the tray icon.
+3. **Keyboard and stale data.** Open preview again, Tab through controls and try arrows, Alt+I and Alt+H. Switch away, copy `fresh copy` in the editor and return to the open panel. Choose Replace clipboard. Expect a refusal. Closing and pasting in the editor must still give `fresh copy`. Check Narrator announces the destination, output and status. Repeat near a screen edge and at 150% scaling. There should be no clipped buttons or off-screen panel.
+4. **Word manual.** Copy the full sample again. From Word open preview and select Word. Press Alt+R. Confirm preview closes and use Ctrl+V in the blank document. Expect two differently sized title lines, an editable three-column table, two bullets with bold and a link, and a second editable two-column table. Change the middle cell of row 2 from `Green tea` to `Tea` without replacing the whole table. The source profile has been replaced. Use Keep Source Formatting if Word defaults to text only.
+5. **Word automatic.** Right-click the tray icon and enable Seamless Ctrl+V. Copy the raw sample from a plain editor. Paste in Word using Ctrl+V alone. Expect no popup and the same semantic result. Within one second press Ctrl+V again in the same control. Check two copies, without repeated formatting markers. After two seconds open preview, switch to Original and verify the original hashes and pipes returned. A source offering rich formats may use native paste. Test with a simple Unicode source.
+6. **Excel.** Copy only the first Markdown table, beginning with the line containing ID and ending with the Café row. In a new sheet select A1 once, outside edit mode, then Ctrl+V. Expect a 3×3 range. A2 and A3 must retain 00071 and 00072. B2 and B3 should contain Green tea and Café. C2 and C3 must keep the literal strings `=1+1` and `+42`. They must not become 2 or 42. Verify with Show Formulas and the formula bar, or use `=ISFORMULA(C2)` in an unused cell, expecting FALSE. Record whether apostrophes are visible. Repeat with a single tab-separated row containing `0001`, `-2.50` and `=1+1`. Expected guarded clipboard text before client interpretation is `'0001<TAB>'-2.50<TAB>'=1+1`. If any expression runs or IDs change, stop using automatic spreadsheet paste and record the exact path.
+7. **Notepad.** Copy the sample again and paste into plain Notepad. Expect `Delivery notes 🚀` then `Orders` with no leading hashes and readable text rows. If the installed Notepad has formatting support, use manual Markdown and check whether it renders or displays the preserved source syntax. Record the setting. Markdown rendering is controlled by Notepad.
+8. **WhatsApp.** Paste into an unsent draft. Expect `*Delivery notes 🚀*`, `*Orders*`, monospaced table markers, short bullet lines and a visible example URL. The client may render markers immediately, later or only on delivery. Verify no message is sent. Delete the draft. For WhatsApp Web use preview, since browsers bypass automatic conversion.
+9. **Rapid switching and recopy.** Copy the table and paste in Word, then switch directly to Excel and paste again. Expect guarded cell text in Excel. Immediately copy `newer copy`, wait two seconds and paste in a plain editor. Expect exactly `newer copy`. Repeat with a window change during Ctrl+V. There must be no synthetic paste sent to the previous field. The physical key goes to the OS-selected receiver.
+10. **Fallback and exit.** Try a rich browser selection, an image, a long plain selection over 12,000 units and an unrecognized text editor. Check normal native behavior. Try misaligned space-only rows in preview and compare inference on and off. Disable seamless mode and confirm the next `# Heading` paste stays literal. Exit the tray, confirm the icon disappears and Ctrl+Alt+Shift+V is released. Inspect Windows clipboard history if already enabled. Generated writes request exclusion, but the original source copy may appear.
+
+Record the step, observed result, expected result and app build for each problem. Keep actual clipboard data out of reports. Time-sensitive issues need a real Windows desktop to reproduce.

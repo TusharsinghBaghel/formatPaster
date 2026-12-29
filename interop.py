@@ -9,7 +9,7 @@ def cli(mode, source):
 def import_file(path, options, target, *files):
     args=['soffice','-env:UserInstallation='+(path/'profile').as_uri(),'--headless','--norestore','--nodefault','--nofirststartwizard',
           '--infilter='+options,'--convert-to',target,'--outdir',str(path),*[str(path/f) for f in files]]
-    result=subprocess.run(args,check=True,capture_output=True,timeout=45,text=True)
+    result=subprocess.run(args,check=True,capture_output=True,timeout=90,text=True)
     if result.stderr: print(result.stderr.strip())
 
 def check_doc(path):

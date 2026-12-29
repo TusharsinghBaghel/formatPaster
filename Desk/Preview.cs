@@ -6,6 +6,8 @@ sealed class Preview : Form
     public Preview(Desktop desktop, Clip clip, Target target, Point anchor)
     {
         Text = "PasteLens   /   " + clip.Formats;
+        AccessibleDescription = "Choose a destination. Tab to inspect the result. Enter replaces the clipboard. Escape cancels.";
+        ShowIcon = false;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new(420, 315); ClientSize = new(508, 364);
@@ -25,10 +27,10 @@ sealed class Preview : Form
         var infer = new CheckBox { Text = "&Infer loose columns", Checked = true, AutoSize = true };
         var source = new CheckBox { Text = "Word &HTML source", AutoSize = true };
         options.Controls.AddRange([infer, source]);
-        var body = new TextBox { TabIndex = 2, Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 10), AccessibleName = "Output text preview" };
-        var status = new Label { AutoSize = true, MaximumSize = new Size(460, 0), Padding = new Padding(0, 6, 0, 6) };
+        var body = new TextBox { TabIndex = 2, AccessibleDescription = "Read only. Shows up to 24,000 characters. The entire output is staged.", Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 10), AccessibleName = "Output text preview" };
+        var status = new Label { LiveSetting = System.Windows.Forms.Automation.AutomationLiveSetting.Polite, AutoSize = true, MaximumSize = new Size(460, 0), Padding = new Padding(0, 6, 0, 6) };
         var buttons = new FlowLayoutPanel { TabIndex = 3, AutoSize = true, Dock = DockStyle.Top, FlowDirection = FlowDirection.RightToLeft };
-        var copy = new Button { Text = "&Replace clipboard", AutoSize = true, Padding = new Padding(8, 3, 8, 3), BackColor = SystemColors.Highlight, ForeColor = SystemColors.HighlightText };
+        var copy = new Button { AccessibleDescription = "Replaces all clipboard formats with the full result. Then use Ctrl+V.", Text = "&Replace clipboard", AutoSize = true, Padding = new Padding(8, 3, 8, 3), BackColor = SystemColors.Highlight, ForeColor = SystemColors.HighlightText };
         var cancel = new Button { Text = "Cancel", AutoSize = true, Padding = new Padding(8, 3, 8, 3) };
         cancel.Click += (_, _) => Close();
         buttons.Controls.AddRange([copy, cancel]); CancelButton = cancel; AcceptButton = copy;
@@ -47,8 +49,9 @@ sealed class Preview : Form
                 body.Text = result.Length > 24000 ? result[..limit] + "\r\n… preview truncated" : result;
                 body.SelectionStart = 0;
                 copy.Enabled = true;
-                status.Text = (mode == Target.Word && !source.Checked ? "Showing plain fallback. " : "") + string.Join(" ", output.Notes)
-                    + "\r\nReplaces all clipboard formats. Then paste with Ctrl+V.";
+                string note = ((mode == Target.Word && !source.Checked ? "Showing plain fallback. " : "") + string.Join(" ", output.Notes)).Trim();
+                status.Text = (note.Length == 0 ? "" : note + "\r\n") +
+                    "Replaces all formats. Then paste with Ctrl+V.";
             }
             catch (ArgumentException ex) { output = null; body.Clear(); copy.Enabled = false; status.Text = ex.Message; }
             catch (Exception) { output = null; body.Clear(); copy.Enabled = false; status.Text = "Cannot preview this selection."; }
@@ -72,13 +75,18 @@ sealed class Preview : Form
             status.Text = "Clipboard changed or unavailable. Reopen preview.";
         };
         UpdateView(null, EventArgs.Empty);
-        Shown += (_, _) =>
+        void Position()
         {
             var point = anchor; var area = Screen.FromPoint(point).WorkingArea;
             MinimumSize = new(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
             Size = new(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
             status.MaximumSize = new(Math.Max(240, panel.ClientSize.Width - panel.Padding.Horizontal - 8), 0);
             Location = new Point(Math.Max(area.Left, Math.Min(point.X + 10, area.Right - Width)), Math.Max(area.Top, Math.Min(point.Y + 10, area.Bottom - Height)));
+        }
+        Position();
+        Shown += (_, _) =>
+        {
+            Position();
             chooser.Focus();
         };
     }

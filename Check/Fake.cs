@@ -5,7 +5,8 @@ internal sealed class Fake : IDesktop
     public long Time;
     public nint Owner = 100;
     public Action<Fake>? OnRead;
-    public Action<Fake>? OnCommit {get;set;}
+    public Action<Fake>? BeforeOpen;
+    public Action<Fake>? OnCommit { get; set; }
     public int FocusDelay; public bool FailFocus;
     public Focus Window = new(1, 42, "WINWORD", 2);
     public uint Version { get; set; } = 1;
@@ -13,11 +14,13 @@ internal sealed class Fake : IDesktop
     public string Text = "# Heading";
     public bool Locked, Simple = true, Switch, Change;
     public int Reads, Writes, Delay;
-    public string? Html {get;set;}
-    public WriteState? Fail {get;set;}
-    public Focus Active() { Time += FocusDelay; if(FailFocus)throw new InvalidOperationException(); return Window; }
-    public Clip? Read(bool simpleOnly=false)
+    public string? Html { get; set; }
+    public WriteState? Fail { get; set; }
+    public Focus Active() { Time += FocusDelay; if (FailFocus) throw new InvalidOperationException(); return Window; }
+    public Clip? Read(bool simpleOnly = false, Stamp? expected = null)
     {
+        BeforeOpen?.Invoke(this);
+        if (expected.HasValue && Current != expected) return null;
         Time += Delay;
         Reads++;
         OnRead?.Invoke(this);
@@ -32,15 +35,15 @@ internal sealed class Fake : IDesktop
         if (!Current.Valid || change.Before.Stamp != Current || change.Before.Text != Text ||
             change.Target != null && Window != change.Target || change.Deadline?.Expired == true)
             return new(WriteState.Changed);
-        if (Fail is {} failure)
+        if (Fail is { } failure)
         {
-            if(failure==WriteState.RolledBack)Version++;
+            if (failure == WriteState.RolledBack) Version++;
             return new(failure, Current);
         }
         Writes++;
         Text = change.After.Text;
         Html = change.After.Html;
-        Owner=101;
+        Owner = 101;
         Version++;
         return new(WriteState.Applied, Current);
     }

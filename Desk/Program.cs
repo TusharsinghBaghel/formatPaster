@@ -22,7 +22,7 @@ internal sealed class Tray : Control
     const string ShortcutName = "Ctrl+Alt+Shift+V";
     readonly Desktop desktop;
     readonly Seamless seamless;
-    readonly NotifyIcon icon = new() { Icon = SystemIcons.Application, Text = "PasteLens • " + ShortcutName };
+    readonly NotifyIcon icon = new() { Text = "PasteLens • " + ShortcutName };
     readonly ContextMenuStrip menu = new();
     readonly ToolStripMenuItem toggle = new("Seamless Ctrl+V  •  this session");
     readonly bool registered;
@@ -34,7 +34,7 @@ internal sealed class Tray : Control
         desktop = new(Handle);
         seamless = new(Report);
         registered = RegisterHotKey(Handle, 1, 0x4007, 86);
-        menu.Items.Add("&Preview clipboard" + (registered ? "    " + ShortcutName : ""), null, (_, _) => ShowPreview());
+        menu.Items.Add("&Preview clipboard" + (registered ? "    " + ShortcutName : ""), null, (_, _) => QueuePreview());
         toggle.Click += async (_, _) =>
         {
             if (closing || opening || preview != null) return;
@@ -58,12 +58,17 @@ internal sealed class Tray : Control
                 MessageBox.Show("Clipboard restoration could not be confirmed. Copy your source again before pasting.", "PasteLens", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             Application.ExitThread();
         });
+        try { icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+        catch (Exception) { /* Fall back to a system icon if the shell is unavailable. */ }
+        icon.Icon ??= SystemIcons.Application;
         icon.ContextMenuStrip = menu;
-        icon.DoubleClick += (_, _) => ShowPreview();
+        icon.DoubleClick += (_, _) => QueuePreview();
         icon.Visible = true;
         if (!registered) Notice("Preview shortcut busy. Double-click the tray icon instead.");
         // Warm up bounded grammar paths with synthetic text only.
-        Writer.Make("# Hello\n|A|B|\n|-|-|\n|1|2|", Target.Word);
+        const string sample = "# Hello **world**\n|A|B|\n|-|-|\n|1|2|";
+        foreach (var mode in new[] { Target.Word, Target.Excel, Target.WhatsApp, Target.Plain })
+            Automatic.Convert(sample, mode);
     }
     void Notice(string text) => icon.ShowBalloonTip(3500, "PasteLens", text, ToolTipIcon.Info);
     void Report(Warning warning)
@@ -85,6 +90,12 @@ internal sealed class Tray : Control
         if (m.Msg == 0x312 && m.WParam == 1) ShowPreview();
         base.WndProc(ref m);
     }
+    // Context menu clicks run before the native menu has completed dismissal.
+    // Defer the foreground snapshot until the tray message returns.
+    void QueuePreview()
+    {
+        if (!closing && IsHandleCreated) BeginInvoke(ShowPreview);
+    }
     async void ShowPreview()
     {
         if (closing || opening) return;
@@ -96,8 +107,11 @@ internal sealed class Tray : Control
             var initial = Desktop.GetForegroundWindow();
             var anchor = Desktop.Anchor();
             if (!await seamless.PauseForPreview()) { Notice("Clipboard busy. Please retry."); return; }
-            var target = Session.Detect(desktop.Active().Name ?? "") ?? Target.Plain;
-            var clip = await Task.Run(() => desktop.Read()).WaitAsync(TimeSpan.FromSeconds(2));
+            Target target = Target.Plain;
+            try { target = Session.Detect(desktop.Active().Name ?? "") ?? Target.Plain; }
+            catch (Exception) { /* A protected foreground process can still use manual profiles. */ }
+            var requested = desktop.Current;
+            var clip = await Task.Run(() => desktop.Read(expected: requested)).WaitAsync(TimeSpan.FromSeconds(2));
             if (closing || initial != Desktop.GetForegroundWindow()) return;
             if (clip == null || clip.Text.Length == 0)
             {
@@ -105,6 +119,11 @@ internal sealed class Tray : Control
                 return;
             }
             var panel = new Preview(desktop, clip, target, anchor);
+            if (closing || initial != Desktop.GetForegroundWindow() || desktop.Current != clip.Stamp)
+            {
+                panel.Dispose();
+                return;
+            }
             preview = panel;
             panel.FormClosed += async (_, _) =>
             {

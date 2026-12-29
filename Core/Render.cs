@@ -74,7 +74,7 @@ public static partial class Writer
             }
             else result.Append("</li>");
             result.Append("<li");
-            if (numbered) result.Append(" value=\"").Append(l.Marker.AsSpan(0, l.Marker.Length-1)).Append('"');
+            if (numbered) result.Append(" value=\"").Append(l.Marker.AsSpan(0, l.Marker.Length - 1)).Append('"');
             result.Append('>').Append(Inline(l.Text, Target.Word));
         }
         while (lists.Count > 0) Close();
@@ -90,40 +90,40 @@ public static partial class Writer
         return Build(s, target, infer, false)!;
     }
 
-    internal static Payload? Build(string source,Target target,bool infer,bool automatic)
+    internal static Payload? Build(string source, Target target, bool infer, bool automatic)
     {
         var notes = new List<string>();
-        string clean=Reader.Clean(source,notes);
+        string clean = Reader.Clean(source, notes);
         const string excelNote = "Text-only cells. Leading apostrophes may be visible.";
-        if(target==Target.Excel&&clean.Contains('\t'))
+        if (target == Target.Excel && clean.Contains('\t'))
         {
             // TSV wins over heading/list/fence syntax, even for a single row.
             notes.Add(excelNote);
-            return new(Spreadsheet.Literal(clean),null,notes);
+            return new(Spreadsheet.Literal(clean), null, notes);
         }
 
         var doc = Reader.Parse(clean, infer, notes);
-        notes=doc.Notes;
-        bool hasGrid=doc.Blocks.Any(b=>b is Grid);
-        if(target==Target.Excel)
+        notes = doc.Notes;
+        bool hasGrid = doc.Blocks.Any(b => b is Grid);
+        if (target == Target.Excel)
         {
             notes.Add(excelNote);
-            bool protect=Spreadsheet.NeedsText(clean);
-            bool onlyTables=hasGrid&&doc.Blocks.All(b=>b is Grid or Line{Text:""});
-            if(automatic&&(!onlyTables||doc.NeedsReview)&&!protect)return null;
-            if(!hasGrid||automatic&&(!onlyTables||doc.NeedsReview))
-                return new(Spreadsheet.Literal(clean),null,notes);
+            if (!hasGrid || automatic && doc.NeedsReview)
+            {
+                if (automatic && !Spreadsheet.NeedsText(clean)) return null;
+                return new(Spreadsheet.Literal(clean), null, notes);
+            }
         }
-        if(automatic&&doc.NeedsReview)return null;
+        if (automatic && doc.NeedsReview) return null;
         if (target == Target.WhatsApp) notes.Add("Chat formatting depends on client. Wide tables may wrap.");
         string Text(Block b)
         {
             if (target == Target.Excel && b is not Grid)
-                return Spreadsheet.Literal(b is Line l ? l.Marker==""?l.Text:l.Marker+" "+l.Text : ((Code)b).Text);
+                return Spreadsheet.Literal(b is Line l ? l.Source ?? l.Text : ((Code)b).Text);
             return Format(b, target == Target.Word ? Target.Plain : target);
         }
         string text = string.Join("\n", doc.Blocks.Select(Text)).ReplaceLineEndings("\r\n");
-        if(automatic&&(string.IsNullOrWhiteSpace(text)||text==clean.ReplaceLineEndings("\r\n")&&!(target==Target.Word&&hasGrid)))return null;
+        if (automatic && (string.IsNullOrWhiteSpace(text) || text == clean.ReplaceLineEndings("\r\n") && !(target == Target.Word && hasGrid))) return null;
         var html = target == Target.Word ? Rich(doc.Blocks) : null;
         return new(text, html, notes);
     }

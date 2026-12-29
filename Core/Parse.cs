@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace PasteLens;
 
 public abstract record Block;
-public record Line(string Text, int Level = 0, string Marker = "", int Indent = 0) : Block;
+public record Line(string Text, int Level = 0, string Marker = "", int Indent = 0, string? Source = null) : Block;
 public record Code(string Text) : Block;
 public record Grid(string[][] Rows, bool Header, bool Markdown, bool Inferred) : Block;
 public record Document(List<Block> Blocks, List<string> Notes, bool NeedsReview);
@@ -17,7 +17,7 @@ public static class Reader
     static readonly Regex Ansi = new(@"\x1b\[[0-9;]*m", Options);
     static readonly Regex HtmlBlock = new(@"^<(script|style|iframe|object|pre|textarea)([ \t>]|$)", Options | RegexOptions.IgnoreCase);
 
-    static bool Fence(string t) => t.StartsWith("```",StringComparison.Ordinal) || t.StartsWith("~~~",StringComparison.Ordinal);
+    static bool Fence(string t) => t.StartsWith("```", StringComparison.Ordinal) || t.StartsWith("~~~", StringComparison.Ordinal);
     static string Heading(string value)
     {
         string title = value.TrimEnd();
@@ -57,17 +57,19 @@ public static class Reader
     internal static void Validate(string source)
     {
         if (source.Length > MaxInput || source.Contains('\0')) throw new ArgumentException("Use up to 200,000 characters without NUL.");
-        int lines=1;
-        for(int i=0;i<source.Length;i++)
+        int lines = 1;
+        for (int i = 0; i < source.Length; i++)
         {
-            char ch=source[i];
-            if(char.IsSurrogate(ch)){
-                if(!char.IsSurrogatePair(source,i)) throw new ArgumentException("Input contains incomplete Unicode.");
+            char ch = source[i];
+            if (char.IsSurrogate(ch))
+            {
+                if (!char.IsSurrogatePair(source, i)) throw new ArgumentException("Input contains incomplete Unicode.");
                 i++;
             }
-            else if(ch is '\n' or '\r' or '\f' or '\u0085' or '\u2028' or '\u2029'){
-                if(ch=='\r'&&i+1<source.Length&&source[i+1]=='\n')i++;
-                if(++lines>10000)throw new ArgumentException("Select at most 10,000 lines.");
+            else if (ch is '\n' or '\r' or '\f' or '\u0085' or '\u2028' or '\u2029')
+            {
+                if (ch == '\r' && i + 1 < source.Length && source[i + 1] == '\n') i++;
+                if (++lines > 10000) throw new ArgumentException("Select at most 10,000 lines.");
             }
         }
     }
@@ -75,12 +77,13 @@ public static class Reader
     internal static string Clean(string source, List<string> notes)
     {
         Validate(source);
-        string normalized=source.ReplaceLineEndings("\n");
-        if(normalized.Contains('\x1b')){
-            normalized=Ansi.Replace(normalized, "");
+        string normalized = source.ReplaceLineEndings("\n");
+        if (normalized.Contains('\x1b'))
+        {
+            normalized = Ansi.Replace(normalized, "");
             notes.Add("Terminal colour sequences removed.");
         }
-        foreach(char c in normalized)
+        foreach (char c in normalized)
             if (c is '\ufffe' or '\uffff' || char.IsControl(c) && c is not ('\n' or '\t'))
                 throw new ArgumentException("Unsupported control or noncharacter. Use plain text without control sequences.");
         return normalized;
@@ -88,11 +91,11 @@ public static class Reader
 
     public static Document Read(string source, bool infer = true)
     {
-        var notes=new List<string>();
-        return Parse(Clean(source,notes),infer,notes);
+        var notes = new List<string>();
+        return Parse(Clean(source, notes), infer, notes);
     }
 
-    internal static Document Parse(string normalized,bool infer,List<string> notes)
+    internal static Document Parse(string normalized, bool infer, List<string> notes)
     {
         int initialNotes = notes.Count;
         var lines = normalized.Split('\n');
@@ -106,8 +109,8 @@ public static class Reader
             bool nestedMarker = match.Success && match.Groups[2].Value[0] != '#' && listContext;
             if (s.StartsWith("    ", StringComparison.Ordinal) && !nestedMarker && !s.Contains('\t'))
             {
-                int start=i++;
-                while(i<lines.Length && lines[i].StartsWith("    ",StringComparison.Ordinal) && !lines[i].Contains('\t'))i++;
+                int start = i++;
+                while (i < lines.Length && lines[i].StartsWith("    ", StringComparison.Ordinal) && !lines[i].Contains('\t')) i++;
                 blocks.Add(new Code(string.Join("\n", lines[start..i])));
                 continue;
             }
@@ -123,10 +126,10 @@ public static class Reader
             var raw = t.StartsWith('<') ? HtmlBlock.Match(t) : null;
             if (raw?.Success == true)
             {
-                int start=i;
-                string end="</"+raw.Groups[1].Value+">";
-                while(i<lines.Length && !lines[i++].Contains(end,StringComparison.OrdinalIgnoreCase)){}
-                blocks.Add(new Code(string.Join("\n",lines[start..i])));
+                int start = i;
+                string end = "</" + raw.Groups[1].Value + ">";
+                while (i < lines.Length && !lines[i++].Contains(end, StringComparison.OrdinalIgnoreCase)) { }
+                blocks.Add(new Code(string.Join("\n", lines[start..i])));
                 notes.Add("HTML-like input kept as inert text.");
                 continue;
             }
@@ -135,7 +138,7 @@ public static class Reader
                 if (blocks[^1] is Grid grid)
                 {
                     totalCells += grid.Rows.Length * grid.Rows[0].Length;
-                    if(totalCells>20000)throw new ArgumentException("Select at most 20,000 cells in total.");
+                    if (totalCells > 20000) throw new ArgumentException("Select at most 20,000 cells in total.");
                 }
                 continue;
             }
@@ -143,7 +146,7 @@ public static class Reader
             else
             {
                 string m = match.Groups[2].Value, body = match.Groups[3].Value;
-                blocks.Add(m[0] == '#' ? new Line(Heading(body), m.Length) : new Line(body, 0, m, match.Groups[1].Length));
+                blocks.Add(m[0] == '#' ? new Line(Heading(body), m.Length) : new Line(body, 0, m, match.Groups[1].Length, s));
             }
             i++;
         }
@@ -154,20 +157,20 @@ public static class Reader
     static int RuleColumns(string line)
     {
         if (line.Length < 3 || !"-─━═=".Contains(line[0])) return 0;
-        int columns=1,run=0;
-        foreach(char c in line)
+        int columns = 1, run = 0;
+        foreach (char c in line)
         {
-            if("-─━═=".Contains(c))run++;
-            else if(run>0&&"+┼╋╬╪╫".Contains(c)){columns++;run=0;}
+            if ("-─━═=".Contains(c)) run++;
+            else if (run > 0 && "+┼╋╬╪╫".Contains(c)) { columns++; run = 0; }
             else return 0;
         }
-        return run>0&&columns>1 ? columns : 0;
+        return run > 0 && columns > 1 ? columns : 0;
     }
     static bool PipeRule(string line)
     {
-        if(!line.Contains('|')||!line.Contains('-')||line.AsSpan().IndexOfAnyExcept("|:- ")>=0)return false;
-        var cells=Pipes(line,'|');
-        return cells.Length>=2&&cells.All(x=>Rule.IsMatch(x));
+        if (!line.Contains('|') || !line.Contains('-') || line.AsSpan().IndexOfAnyExcept("|:- ") >= 0) return false;
+        var cells = Pipes(line, '|');
+        return cells.Length >= 2 && cells.All(x => Rule.IsMatch(x));
     }
 
     static bool Table(string[] a, ref int i, bool infer, List<Block> blocks, List<string> notes)
@@ -180,7 +183,7 @@ public static class Reader
         int separator = first.AsSpan().IndexOfAny("│┃║|");
         char sep = a[j].Contains('\t') ? '\t' : separator < 0 ? '\0' : first[separator];
         bool spaced = sep == 0;
-        if (top && (spaced || sep=='\t')) return false;
+        if (top && (spaced || sep == '\t')) return false;
         if (spaced && (!Gaps.IsMatch(first) || Prefix.IsMatch(a[j]))) return false;
         var rows = new List<string[]>();
         bool header = false, markdown = false, bad = false;
@@ -189,35 +192,35 @@ public static class Reader
         {
             string t = a[j].Trim();
             if (Fence(t) && sep != '\t') break;
-            if (!top && rows.Count>0 && sep=='|' && t.Contains('|') && j+1<a.Length &&
-                PipeRule(a[j+1].Trim()) && !PipeRule(t)) break;
-            if (!spaced && sep!='\t' && rows.Count==1 && !header && RuleColumns(t) is > 0 and var columns)
+            if (!top && rows.Count > 0 && sep == '|' && t.Contains('|') && j + 1 < a.Length &&
+                PipeRule(a[j + 1].Trim()) && !PipeRule(t)) break;
+            if (!spaced && sep != '\t' && rows.Count == 1 && !header && RuleColumns(t) is > 0 and var columns)
             {
                 bad |= columns != width;
                 header = true;
                 continue;
             }
-            if (!spaced && sep != '\t' && t.Length>0 && "+┌└├╔╚╠╭╰┣┏┗╞╟".Contains(t[0]) && Border.IsMatch(t))
+            if (!spaced && sep != '\t' && t.Length > 0 && "+┌└├╔╚╠╭╰┣┏┗╞╟".Contains(t[0]) && Border.IsMatch(t))
             {
                 if (rows.Count == 1) header = true;
-                if ("└╚╰┗".Contains(t[0]) || j+1<a.Length && Border.IsMatch(a[j+1].Trim())) { j++; break; }
+                if ("└╚╰┗".Contains(t[0]) || j + 1 < a.Length && Border.IsMatch(a[j + 1].Trim())) { j++; break; }
                 continue;
             }
             if (spaced && (!Gaps.IsMatch(t) || Prefix.IsMatch(a[j])) || !spaced && !a[j].Contains(sep)) break;
-            if (sep!='\t' && a[j].Contains('\t')) { bad=true; }
+            if (sep != '\t' && a[j].Contains('\t')) { bad = true; }
             if (spaced && !infer && rows.Count == 1 && !header && t.Length > 0 && t[0] is not ('-' or ':' or '=' or '─' or '━' or '═')) return false;
             var row = spaced ? Gaps.Split(t) : sep == '\t' ? a[j].Split(sep) : Pipes(t, sep);
             if (width == 0) width = row.Length;
             if (width < 2 || width > 128 || row.Length != width) bad = true;
             if (sep != '\t' && rows.Count == 1 && !header)
             {
-                int rules = row.Count(x=>Rule.IsMatch(x));
-                if (row.Length>0 && rules==row.Length)
+                int rules = row.Count(x => Rule.IsMatch(x));
+                if (row.Length > 0 && rules == row.Length)
                 {
                     header = true; markdown = sep == '|'; continue;
                 }
                 if (spaced && !infer) return false;
-                if (rules != 0 && row.Any(x=>x.Contains("---"))) bad = true;
+                if (rules != 0 && row.Any(x => x.Contains("---"))) bad = true;
             }
             cellCount += row.Length;
             if (cellCount > 20000) throw new ArgumentException("Select at most 20,000 cells.");

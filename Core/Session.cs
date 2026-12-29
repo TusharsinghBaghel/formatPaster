@@ -22,7 +22,7 @@ public readonly record struct WriteResult(WriteState State, Stamp Stamp = defaul
 public interface IDesktop
 {
     Focus Active();
-    Clip? Read(bool simpleOnly = false);
+    Clip? Read(bool simpleOnly = false, Stamp? expected = null);
     // Recheck stamp, expected content, focus and deadline with the clipboard open.
     WriteResult Replace(Change change);
     Stamp Current { get; }
@@ -161,7 +161,7 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
         Change? ReadAndConvert()
         {
             if (deadline.Expired || desktop.Current != stamp ||
-                desktop.Read(true) is not { Simple: true } clip || clip.Stamp != stamp ||
+                desktop.Read(true, stamp) is not { Simple: true } clip || clip.Stamp != stamp ||
                 deadline.Expired || clip.Text.Length is 0 or > 12000) return null;
             var data = Automatic.Convert(clip.Text, mode);
             return data == null ? null : new(clip, data, focus, deadline);

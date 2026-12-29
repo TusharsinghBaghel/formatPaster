@@ -1,28 +1,36 @@
-# Release checks • RC1
+# Verification record for RC2
 
-## Automated on Linux x64
+## Passed on Linux x64
 
-- [x] SDK 10.0.405, C# Release harness, 14,966 passing assertions. These are cumulative assertions, not independent end-user scenarios.
-- [x] 1,012 reader checks including 1,000 seeded TSV round trips, escaped pipes, code fences, terminal color escapes, Unicode and ASCII boxes, uneven rows and blank cells.
-- [x] 9,025 cumulative through rendering. Includes 2,000 deterministic randomized inputs, UTF-8 fragment byte slices, Unicode, escaped markup, safe links, Markdown preservation and guarded spreadsheet cells. Excel rejects some inputs containing embedded tabs. The fuzz harness tolerates ArgumentException for Excel with tab-containing input.
-- [x] 13,725 cumulative through 100 repetitions of 16 mocked desktop scenarios. Includes disabled, unknown, rich, locked, over time budget, stale focus, newer clipboard, ordinary, valid, restore retry, recopy, oversized, ragged and named destinations.
-- [x] 14,354 cumulative after literal cell and size-limit regressions and 100 rapid destination-switch sequences. Final 14,966 after keyboard modifier combinations, injected events, unrelated input and embedded formatting checks.
-- [x] 26 separate CLI invocations with independently parsed HTML structure, Unicode offsets, five table encodings, Excel bytes, chat, headings, lists, code, Markdown, invalid input and exit statuses.
-- [x] Self-contained win-x64 publish. Packaging checks PE signature and machine type, core files, unique paths and ZIP CRC. No Windows program executed on Linux.
+The Release harness reports **17,377 checks across nine groups**. This includes assertions within scenarios and deterministic repetitions. It does not represent 17,377 different user workflows. Only synthetic inputs were used.
 
-## Defects addressed
+| Group | Passed | What it checks |
+|---|---:|---|
+| Baseline | 14,978 | Original cases, 1,000 seeded TSV round trips, 2,000 randomized strings checked for valid CF_HTML offsets and guarded text, repeated simulated adapter transitions, shortcut filters and limits. Removed a broad exception allowance for tabbed fuzz inputs. |
+| Independent RC1 audit | 84 | The identical fixture set initially had 33 passes and 51 failures before fixes. Some failures shared the same defect. |
+| Transactions | 47 | Owner and version changes before reading, injected publication failures and rollback failures, rich format priority, interrupted reads, stale control or owner, blocked recovery and timed-worker disposal. |
+| Physical event flow | 405 | Single forwarding, preserved next-hook result, downstream key suppression, reentry, disabled mode, unavailable data and stale focus across five target classes. No key injection is implemented. |
+| Race sequences | 132 | Four targeted cases and 128 seeded paths of 100 state transitions each. Recopy, locks, changing app and child focus, enabled state, explicit retry and later restoration. |
+| Excel | 1,076 | 512 generated selections checked through automatic and manual paths, mixed heading and table, negatives, dates, leading zeros, apostrophes, formula text, record separators and length boundaries. |
+| Document structure | 371 | Parsed HTML structure, mixed nested lists, code, non-active markup, URL safety, optional Markdown pipes, Unicode display widths and generated grids. |
+| Terminal tables | 228 | 12 synthetic styles across LF, CRLF and CR, additional malformed inputs, ambiguous columns, diagram preservation and adjacent grids. |
+| Boundaries | 56 | Bad Unicode and controls, literal source, aggregate table size, admissible columns, max length, terminal escapes and malformed delimiter runs. |
 
-Two-row spaced tables with a rule were skipped. Rapid destination changes could reuse a temporary conversion. Preview output could be converted twice. Excel could strip literal emphasis. Embedded markers could damage identifiers. Unknown column counts could lead to partial tables. Added guards, state handling or literal fallback for these cases. Native clipboard metadata and preview integration still need hands-on checks.
+Other checks reported separately
 
-## Windows smoke test • pending
+- **51 CLI processes** via verify.py. These start the actual command-line entry point, check return codes, interpret CF_HTML byte offsets and parse markup with an independent XML parser. Cases include sample.md, Unicode, formula guards, malformed links, headers, lists, box tables and an oversized stream.
+- **22 source checks** via inspect_release.py. They look for expected implementations and forbidden APIs such as input injection, shell launch or network clients in product sources. These narrow static checks are not a proof of privacy, performance or correct OS behavior.
+- **Windows cross-build** with .NET 10.0.405 SDK. The release packer validates both x64 PE headers and GUI versus console subsystem, nine icon resources, matching app and test dependencies, runtime notices, duplicate paths and ZIP CRCs. It builds from an allowlist copied into an empty temporary directory.
+- **Latency** via Bench. See PERFORMANCE.md for raw timings, outliers, sizes and boundaries of the measurement.
 
-Use only sample.md and disposable documents. Record Windows build, app version, destination mode, output and unexpected delays.
+## Independent application imports
 
-- [ ] Launch extracted app without elevation. Check one tray instance, keyboard navigation, Narrator, high contrast, display scaling, Escape, shortcut conflict and exit. Confirm Ctrl+V is native before opt-in and after exit.
-- [ ] Preview raw sample text, switch profiles, toggle inference and check HTML source. Copy new text while preview is open. Confirm replacement refuses stale data.
-- [ ] Enable seamless mode. Copy plain source in a text editor. Word should show a larger title, smaller subtitle, bullets and editable cells. Edit one cell. Verify original clipboard text returns after two seconds.
-- [ ] Select just the Markdown table for Excel. Check three separate columns. Inspect the formula bar and confirm 00071 retains zeros, =1+1 does not evaluate and +42 stays text. Note any visible apostrophe. Stop using automatic Excel conversion if these checks fail.
-- [ ] Check classic/plain Notepad, then Markdown-enabled Notepad via manual override. Verify source markers versus rendered view.
-- [ ] Paste into an unsent WhatsApp draft. Check heading emphasis, links and narrow screen wrapping. Delete the draft. Use manual override for Web.
-- [ ] Try unknown app, image, rich browser selection, clipboard contention, immediate recopy, rapid app changes, held Ctrl+V and disabling during restoration. Check native bypass and newer-copy preservation. Verify no history additions from generated writes with Windows history enabled.
-- [ ] Timings and clipboard ownership require real Windows validation. If input stalls or a destination behaves unexpectedly, disable seamless mode and use explicit preview.
+Headless LibreOfficeDev 26.8.0.0.alpha0 on Linux imported actual CLI payloads. The test used files in an isolated temporary profile. It did not exercise the Windows clipboard or Microsoft Office.
+
+- Writer imported the byte range from StartHTML to EndHTML into a DOCX with two real heading levels and a native 3×3 table. XML checks verified all nine values, accented text, Japanese and emoji, literal code, list text and absence of field instructions. A rendered page was also inspected for larger headings, nested bullets, rows and column boundaries.
+- Calc imported tab-separated UTF-8 with special-number and formula detection enabled. The control expression `=1+1` evaluated to 2. The guarded output produced nine strings and zero formulas. **All nine leading apostrophes were visible** in that import path. This is evidence for the tested path only. Excel import behavior still needs verification.
+- Run `python interop.py` after building the CLI, or `python build.py --with-libreoffice` with soffice on PATH. [LibreOffice CSV filter options](https://help.libreoffice.org/latest/en-US/text/shared/guide/csv_params.html) document the formula-import control.
+
+## Pending on Windows
+
+The two optional native tests compile. Neither was executed here. They contain 10 preview assertions and 13 native clipboard assertions, excluded from all Linux counts above. Windows keyboard timing, low-level hook installation/removal, clipboard metadata and ownership, Ctrl+V handling, actual Office editability and formula behavior, Notepad rendering, WhatsApp clients, Narrator, high DPI and keyboard-only use require the checklist in WINDOWS.md. A skip, inaccessible UI or Linux approximation does not count as a native pass.

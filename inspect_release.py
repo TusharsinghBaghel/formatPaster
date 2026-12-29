@@ -2,13 +2,19 @@
 from pathlib import Path
 import re,sys
 desk=Path('Desk')
-sources='\n'.join(f.read_text() for f in sorted(desk.glob('*.cs')))
-tray=(desk/'Program.cs').read_text()+'\n'+(desk/'Seamless.cs').read_text()
-desktop=(desk/'Desktop.cs').read_text()
-view=(desk/'Preview.cs').read_text()
-cli=Path("Cli/Program.cs").read_text()
-core='\n'.join(f.read_text() for f in sorted(Path("Core").glob('*.cs')))
+sources='\n'.join(f.read_text(encoding="utf-8") for f in sorted(desk.glob('*.cs')))
+tray=(desk/'Program.cs').read_text(encoding="utf-8")+'\n'+(desk/'Seamless.cs').read_text(encoding="utf-8")
+desktop=(desk/'Desktop.cs').read_text(encoding="utf-8")
+view=(desk/'Preview.cs').read_text(encoding="utf-8")
+cli=Path("Cli/Program.cs").read_text(encoding="utf-8")
+core='\n'.join(f.read_text(encoding="utf-8") for f in sorted(Path("Core").glob('*.cs')))
 checks={
+ "tray preview waits for menu dismissal": "QueuePreview();" in tray and "BeginInvoke(ShowPreview)" in tray,
+ "stale preview dropped before show": "initial != Desktop.GetForegroundWindow()" in tray.split("new Preview(")[1].split("panel.Show()")[0] and "panel.Dispose()" in tray,
+ "distinct tray mark": "ExtractAssociatedIcon" in tray and "ApplicationIcon" in (desk/"Desk.csproj").read_text(encoding="utf-8"),
+ "accessible preview status": "LiveSetting" in view and "AccessibleDescription" in view,
+ "versioned release": "1.0.0-rc.2" in Path("Directory.Build.props").read_text(encoding="utf-8"),
+ "activate only on preview request": "GetForegroundWindow()) return;" in tray and "SetForegroundWindow" not in tray,
  "no input injection API or shell execution":not re.search(r'\b(SendInput|keybd_event|SendKeys|PostMessage|ShellExecute|Process\.Start|WM_PASTE)\b',sources+core),
  "no network or persistent clipboard write APIs":not re.search(r'\b(HttpClient|WebClient|Socket|WebRequest|FileStream|File|Directory|Registry|Clipboard\.Set)\b',sources+core),
  "single native forwarding point": tray.count('CallNextHookEx(')==2 and 'return flow!.Relay' in tray and 'static message => CallNextHookEx' in tray,
@@ -23,7 +29,7 @@ checks={
  "single cancel path in modeless preview":'cancel.Click' in view or 'Keys.Escape' in view,
  "bounded work before side effects":'Deadline' in core and 'Deadline' in desktop,
  "restoration does not reread arbitrarily sized temporary output": 'var prior = Unicode();' not in desktop,
- "no blocking conversion callback":'new ReadBudget()' in tray and 'new Thread(Pump)' in tray and 'Writer.' not in tray.split('nint Observe(')[1].split('return flow!.Relay')[0],
+ "conversion dispatched to bounded worker":'new ReadBudget()' in tray and 'new Thread(Pump)' in tray and 'Writer.' not in tray.split('nint Observe(')[1].split('return flow!.Relay')[0],
  "no startup balloon when shortcut available":'Notice(registered ?' not in tray,
 }
 for name,ok in checks.items():

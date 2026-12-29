@@ -8,7 +8,8 @@ internal static class Spreadsheet
 {
     internal static string Cell(string value)
     {
-        if (value.Length > 32766 || value.AsSpan().IndexOfAnyInRange('\0','\u001f')>=0 || value.AsSpan().IndexOfAnyInRange('\u007f','\u009f')>=0)
+        if (value.Length > 32766) throw new ArgumentException("Choose cells with up to 32,766 characters.");
+        foreach (char ch in value) if (char.IsControl(ch))
             throw new ArgumentException("Excel cell too long or contains control characters. Use a smaller, plain selection.");
         return value.Length == 0 ? "" : "'" + value;
     }
@@ -38,7 +39,7 @@ internal static class Spreadsheet
             while (start < value.Length && (char.IsWhiteSpace(value[start]) ||
                 char.GetUnicodeCategory(value[start]) == UnicodeCategory.Format)) start++;
             value = value[start..];
-            if (value.IsEmpty) continue;
+            if (value.IsEmpty || value.Contains('|') && value.IndexOfAnyExcept("-:| ") < 0) continue;
             if (value[0] is '=' or '+' or '-' or '@' or '\'' or '＝' or '＋' or '－' or '＠') return true;
             if (value.Length > 1 && value[0] == '0' && char.IsDigit(value[1])) return true;
             if (value.Length >= 16 && value[..16].IndexOfAnyExceptInRange('0', '9') < 0) return true;

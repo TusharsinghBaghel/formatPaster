@@ -90,13 +90,14 @@ internal sealed class Desktop(nint owner) : IDesktop
         finally { GlobalUnlock(h); }
     }
 
-    public Clip? Read(bool simpleOnly = false)
+    public Clip? Read(bool simpleOnly = false, Stamp? expected = null)
     {
         // Opening with NULL is read-only here. No format is requested until the metadata check.
         if (!OpenClipboard(0)) return null;
         try
         {
             var stamp = Current;
+            if (expected.HasValue && stamp != expected) return null;
             var ids = new HashSet<uint>();
             for (uint id = EnumClipboardFormats(0); id != 0; id = EnumClipboardFormats(id))
                 if (!ids.Add(id) || ids.Count > 128) return null;
