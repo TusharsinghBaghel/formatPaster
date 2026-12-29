@@ -8,7 +8,7 @@ internal static class Spreadsheet
 {
     internal static string Cell(string value)
     {
-        if (value.Length > 32766 || value.Any(char.IsControl))
+        if (value.Length > 32766 || value.AsSpan().IndexOfAnyInRange('\0','\u001f')>=0 || value.AsSpan().IndexOfAnyInRange('\u007f','\u009f')>=0)
             throw new ArgumentException("Excel cell too long or contains control characters. Use a smaller, plain selection.");
         return value.Length == 0 ? "" : "'" + value;
     }

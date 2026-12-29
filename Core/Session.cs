@@ -53,6 +53,9 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
 {
     sealed record Lease(string Original, Clip Temporary, Focus Destination, long Due, long Expiry);
     Lease? pending;
+    // Remember only an identity after recovery failed. Reprocessing generated TSV can
+    // add a second apostrophe. A new user copy always gets a new stamp.
+    Stamp? abandoned;
     bool processing;
     const int RestoreAfter = 1350, RetryWindow = 10000, MaxPrepareMs = 35;
     public static Target? Detect(string name) => name.ToLowerInvariant() switch
@@ -85,6 +88,7 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
     {
         if (pending != null && now() >= pending.Expiry)
         {
+            abandoned = pending.Temporary.Stamp;
             pending = null;
             Notice = Warning.RestoreExpired;
         }
@@ -104,13 +108,14 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
                 pending = null;
                 break;
             case WriteState.Failed:
+                abandoned = p.Temporary.Stamp;
                 pending = null;
                 Notice = Warning.WriteFailed;
                 break;
             case WriteState.RolledBack:
                 if (result.Stamp.Valid)
                     pending = p with { Temporary = p.Temporary with { Stamp = result.Stamp } };
-                else { pending = null; Notice = Warning.RestoreExpired; }
+                else { abandoned = p.Temporary.Stamp; pending = null; Notice = Warning.RestoreExpired; }
                 break;
         }
     }
@@ -126,8 +131,14 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
     {
         var deadline = new Deadline(now, now() + MaxPrepareMs);
         var stamp = desktop.Current;
-        if (!stamp.Valid || stamp == staged) return false;
-        var focus = desktop.Active();
+        if (!stamp.Valid || stamp == staged || stamp == abandoned) return false;
+        Focus focus;
+        try { focus = desktop.Active(); }
+        catch (Exception)
+        {
+            Restore(true);
+            return false;
+        }
         if (pending is { } p)
         {
             if (stamp == p.Temporary.Stamp && p.Destination == focus && now() < p.Expiry)
@@ -143,7 +154,7 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
                 if (Busy) return false;
                 // The source may have been recopied during restoration.
                 stamp = desktop.Current;
-                if (!stamp.Valid || stamp.Owner != p.Temporary.Stamp.Owner) return false;
+                if (!stamp.Valid || stamp == abandoned || stamp.Owner != p.Temporary.Stamp.Owner) return false;
             }
         }
         if (focus.Window == 0 || Detect(focus.Name) is not Target mode || deadline.Expired) return false;

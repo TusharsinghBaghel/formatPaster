@@ -1,4 +1,7 @@
 using PasteLens;
+if(args.Contains("--boundaries")){Environment.ExitCode=BoundaryChecks.Run()==0?0:1;return;}
+if(args.Contains("--races")){Environment.ExitCode=RaceChecks.Run()==0?0:1;return;}
+if(args.Contains("--terminal")){Environment.ExitCode=TerminalChecks.Run()==0?0:1;return;}
 if(args.Contains("--hook")){HookChecks.Run();return;}
 if(args.Contains("--structure")){Environment.ExitCode=StructureChecks.Run()==0?0:1;return;}
 if(args.Contains("--spreadsheet")){Environment.ExitCode=SpreadsheetChecks.Run()==0?0:1;return;}
@@ -47,12 +50,8 @@ for (int n = 0; n < 2000; n++)
     Assert(bytes.Length == offsets[1] && System.Text.Encoding.UTF8.GetString(bytes[offsets[2]..offsets[3]]) == html, "offset");
     foreach (var mode in new[] { Target.WhatsApp, Target.Plain, Target.Excel })
     {
-        try
-        {
-            var text = Writer.Make(s, mode).Text;
-            Assert(mode != Target.Excel || text.Split('\r', '\n', '\t').All(v => v == "" || v.StartsWith("'")), "guard");
-        }
-        catch (ArgumentException) when (mode == Target.Excel && s.Contains('\t')) { }
+        var text = Writer.Make(s, mode).Text;
+        Assert(mode != Target.Excel || text.Split('\r', '\n', '\t').All(v => v == "" || v.StartsWith("'")), "guard");
     }
 }
 Console.WriteLine($"Through render {count} passed");

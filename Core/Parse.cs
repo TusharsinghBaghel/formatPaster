@@ -11,8 +11,8 @@ public static class Reader
 {
     const RegexOptions Options = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
     static readonly Regex Gaps = new(" {2,}", Options);
-    static readonly Regex Rule = new(@"^:?-+:?$", Options);
-    static readonly Regex Border = new(@"^[+┌└├╔╚╠╭╰┣┏┗][─━═+┼┬┴╦╩╬╋┳┻:-]+[+┐┘┤╗╝╣╮╯┫┓┛]$", Options);
+    static readonly Regex Rule = new(@"^:?(?:-+|=+|─+|━+|═+):?$", Options);
+    static readonly Regex Border = new(@"^[+┌└├╔╚╠╭╰┣┏┗╞╟][─━═=+┼┬┴╦╩╬╋┳┻╪╫:-]+[+┐┘┤╗╝╣╮╯┫┓┛╡╢]$", Options);
     static readonly Regex Prefix = new(@"^( {0,24})(#{1,6}|[-+*]|[0-9]{1,6}[.)]) +(.+)$", Options);
     static readonly Regex Ansi = new(@"\x1b\[[0-9;]*m", Options);
     static readonly Regex HtmlBlock = new(@"^<(script|style|iframe|object|pre|textarea)([ \t>]|$)", Options | RegexOptions.IgnoreCase);
@@ -80,8 +80,9 @@ public static class Reader
             normalized=Ansi.Replace(normalized, "");
             notes.Add("Terminal colour sequences removed.");
         }
-        if(normalized.Any(c=>char.IsControl(c)&&c is not ('\n' or '\t')))
-            throw new ArgumentException("Unsupported control characters. Only text and terminal colours are accepted.");
+        foreach(char c in normalized)
+            if (c is '\ufffe' or '\uffff' || char.IsControl(c) && c is not ('\n' or '\t'))
+                throw new ArgumentException("Unsupported control or noncharacter. Use plain text without control sequences.");
         return normalized;
     }
 
@@ -96,6 +97,7 @@ public static class Reader
         int initialNotes = notes.Count;
         var lines = normalized.Split('\n');
         var blocks = new List<Block>();
+        int totalCells = 0;
         for (int i = 0; i < lines.Length;)
         {
             string s = lines[i], t = s.Trim();
@@ -128,7 +130,15 @@ public static class Reader
                 notes.Add("HTML-like input kept as inert text.");
                 continue;
             }
-            if (i + 1 < lines.Length && Table(lines, ref i, infer, blocks, notes)) continue;
+            if (i + 1 < lines.Length && Table(lines, ref i, infer, blocks, notes))
+            {
+                if (blocks[^1] is Grid grid)
+                {
+                    totalCells += grid.Rows.Length * grid.Rows[0].Length;
+                    if(totalCells>20000)throw new ArgumentException("Select at most 20,000 cells in total.");
+                }
+                continue;
+            }
             if (!match.Success) blocks.Add(new Line(s));
             else
             {
@@ -139,6 +149,27 @@ public static class Reader
         }
         return new(blocks, notes.Distinct().ToList(), notes.Count != initialNotes);
     }
+    // Unframed command-line tables often use ----+---- or ───┼───. Require a
+    // horizontal run on each side of each junction and verify the count against the cells.
+    static int RuleColumns(string line)
+    {
+        if (line.Length < 3 || !"-─━═=".Contains(line[0])) return 0;
+        int columns=1,run=0;
+        foreach(char c in line)
+        {
+            if("-─━═=".Contains(c))run++;
+            else if(run>0&&"+┼╋╬╪╫".Contains(c)){columns++;run=0;}
+            else return 0;
+        }
+        return run>0&&columns>1 ? columns : 0;
+    }
+    static bool PipeRule(string line)
+    {
+        if(!line.Contains('|')||!line.Contains('-')||line.AsSpan().IndexOfAnyExcept("|:- ")>=0)return false;
+        var cells=Pipes(line,'|');
+        return cells.Length>=2&&cells.All(x=>Rule.IsMatch(x));
+    }
+
     static bool Table(string[] a, ref int i, bool infer, List<Block> blocks, List<string> notes)
     {
         int j = i;
@@ -158,7 +189,15 @@ public static class Reader
         {
             string t = a[j].Trim();
             if (Fence(t) && sep != '\t') break;
-            if (!spaced && sep != '\t' && Border.IsMatch(t))
+            if (!top && rows.Count>0 && sep=='|' && t.Contains('|') && j+1<a.Length &&
+                PipeRule(a[j+1].Trim()) && !PipeRule(t)) break;
+            if (!spaced && sep!='\t' && rows.Count==1 && !header && RuleColumns(t) is > 0 and var columns)
+            {
+                bad |= columns != width;
+                header = true;
+                continue;
+            }
+            if (!spaced && sep != '\t' && t.Length>0 && "+┌└├╔╚╠╭╰┣┏┗╞╟".Contains(t[0]) && Border.IsMatch(t))
             {
                 if (rows.Count == 1) header = true;
                 if ("└╚╰┗".Contains(t[0]) || j+1<a.Length && Border.IsMatch(a[j+1].Trim())) { j++; break; }
@@ -166,7 +205,7 @@ public static class Reader
             }
             if (spaced && (!Gaps.IsMatch(t) || Prefix.IsMatch(a[j])) || !spaced && !a[j].Contains(sep)) break;
             if (sep!='\t' && a[j].Contains('\t')) { bad=true; }
-            if (spaced && !infer && rows.Count == 1 && !header && t.Length > 0 && t[0] is not ('-' or ':')) return false;
+            if (spaced && !infer && rows.Count == 1 && !header && t.Length > 0 && t[0] is not ('-' or ':' or '=' or '─' or '━' or '═')) return false;
             var row = spaced ? Gaps.Split(t) : sep == '\t' ? a[j].Split(sep) : Pipes(t, sep);
             if (width == 0) width = row.Length;
             if (width < 2 || width > 128 || row.Length != width) bad = true;

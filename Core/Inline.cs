@@ -9,7 +9,7 @@ namespace PasteLens;
 public static partial class Writer
 {
     static readonly SearchValues<char> Markers = SearchValues.Create("`*_~[");
-    static readonly Regex Parts = new(@"\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|\[([^\]]+)\]\((https?://[^()\s]+)\)", RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex Parts = new(@"\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_|\[([^\]]+)\]\((https?://[^()\s]+)\)", RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     static string H(string s) => WebUtility.HtmlEncode(s);
     static string Inline(string s, Target mode)
@@ -70,16 +70,16 @@ public static partial class Writer
             pos = m.Index + m.Length;
             var g = m.Groups;
             if (m.Index > 0 && s[m.Index - 1] == '\\') { result.Append(Raw(m.Value)); continue; }
-            if (g[5].Success)
+            if (g[6].Success)
             {
-                string url = g[6].Value, label = g[5].Value;
+                string url = g[7].Value, label = g[6].Value;
                 if (m.Index > 0 && s[m.Index - 1] == '!' || !LinkAllowed(url)) result.Append(Raw(m.Value));
                 else if (html) result.Append($"<a href=\"{H(url)}\">{H(label)}</a>");
                 else result.Append(label + " (" + url + ")");
                 continue;
             }
-            int k = g[1].Success ? 1 : g[2].Success ? 2 : g[3].Success ? 3 : 4;
-            var (tag, token) = k switch { 3 => ("s", "~"), 4 => ("em", "_"), _ => ("strong", "*") };
+            int k = g[1].Success ? 1 : g[2].Success ? 2 : g[3].Success ? 3 : g[4].Success ? 4 : 5;
+            var (tag, token) = k switch { 3 => ("s", "~"), 4 or 5 => ("em", "_"), _ => ("strong", "*") };
             string value = g[k].Value;
             bool embedded = m.Index > 0 && char.IsLetterOrDigit(s[m.Index - 1]) ||
                 pos < s.Length && char.IsLetterOrDigit(s[pos]);

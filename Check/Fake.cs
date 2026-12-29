@@ -6,7 +6,7 @@ internal sealed class Fake : IDesktop
     public nint Owner = 100;
     public Action<Fake>? OnRead;
     public Action<Fake>? OnCommit {get;set;}
-    public int FocusDelay;
+    public int FocusDelay; public bool FailFocus;
     public Focus Window = new(1, 42, "WINWORD", 2);
     public uint Version { get; set; } = 1;
     public Stamp Current => new(Version, Owner);
@@ -15,7 +15,7 @@ internal sealed class Fake : IDesktop
     public int Reads, Writes, Delay;
     public string? Html {get;set;}
     public WriteState? Fail {get;set;}
-    public Focus Active() { Time += FocusDelay; return Window; }
+    public Focus Active() { Time += FocusDelay; if(FailFocus)throw new InvalidOperationException(); return Window; }
     public Clip? Read(bool simpleOnly=false)
     {
         Time += Delay;

@@ -162,7 +162,10 @@ internal sealed class Desktop(nint owner) : IDesktop
         WriteState state;
         try
         {
-            if (expected.Stamp != Current || Unicode(expected.Text.Length) != expected.Text ||
+            if (expected.Stamp != Current) return new(WriteState.Changed);
+            string? currentText = Unicode(expected.Text.Length);
+            if (currentText == null) return new(WriteState.Unavailable);
+            if (currentText != expected.Text ||
                 change.Target is { } target && Active() != target || expected.Stamp != Current ||
                 change.Deadline?.Expired == true) return new(WriteState.Changed);
             state = Transfer.Commit(batch, change.After.Html != null, expected.GeneratedHtml != null);
