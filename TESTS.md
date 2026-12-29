@@ -2,13 +2,13 @@
 
 ## Passed on Linux x64
 
-The Release harness reports **17,377 checks across nine groups**. This includes assertions within scenarios and deterministic repetitions. It does not represent 17,377 different user workflows. Only synthetic inputs were used.
+The Release harness reports **17,379 checks across nine groups**. This includes assertions within scenarios and deterministic repetitions. It does not represent 17,379 different user workflows. Only synthetic inputs were used.
 
 | Group | Passed | What it checks |
 |---|---:|---|
 | Baseline | 14,978 | Original cases, 1,000 seeded TSV round trips, 2,000 randomized strings checked for valid CF_HTML offsets and guarded text, repeated simulated adapter transitions, shortcut filters and limits. Removed a broad exception allowance for tabbed fuzz inputs. |
 | Independent RC1 audit | 84 | The identical fixture set initially had 33 passes and 51 failures before fixes. Some failures shared the same defect. |
-| Transactions | 47 | Owner and version changes before reading, injected publication failures and rollback failures, rich format priority, interrupted reads, stale control or owner, blocked recovery and timed-worker disposal. |
+| Transactions | 49 | Owner and version changes before reading, injected publication failures and rollback failures, rich format priority, before-start and in-progress read timeouts, stale control or owner, blocked recovery and timed-worker disposal. |
 | Physical event flow | 405 | Single forwarding, preserved next-hook result, downstream key suppression, reentry, disabled mode, unavailable data and stale focus across five target classes. No key injection is implemented. |
 | Race sequences | 132 | Four targeted cases and 128 seeded paths of 100 state transitions each. Recopy, locks, changing app and child focus, enabled state, explicit retry and later restoration. |
 | Excel | 1,076 | 512 generated selections checked through automatic and manual paths, mixed heading and table, negatives, dates, leading zeros, apostrophes, formula text, record separators and length boundaries. |

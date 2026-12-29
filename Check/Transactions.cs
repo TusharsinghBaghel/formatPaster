@@ -86,19 +86,31 @@ internal static class Transactions
         noStamp.Version = saved; blocked.Tick(true);
         Require(!blocked.Busy && noStamp.Writes == 2, "version recovered");
 
-        // Work released after timeout must never obtain write authority.
+        // Deterministically expire between queuing and execution. The work itself must
+        // not run if the OS schedules it too late.
+        int clockCalls = 0, lateReads = 0;
+        var cold = new ReadBudget();
+        var late = cold.Run(() => { Interlocked.Increment(ref lateReads); return new object(); },
+            new Deadline(() => Interlocked.Increment(ref clockCalls) == 1 ? 0 : 100, 35));
+        Require(late == null, "expired job rejected");
+        Require(SpinWait.SpinUntil(() => cold.Run(() => new object(), new Deadline(() => 0, 100)) != null, 5000)
+            && lateReads == 0, "expired job never accesses the clipboard");
+
+        // Independent case: a read has already started when the caller's real wait
+        // expires. Freeze the injected clock so a delayed scheduler cannot convert this
+        // into the separate before-start case covered above.
         using var reached = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var finished = new ManualResetEventSlim();
-        var slow = new Fake { OnRead = _ => { reached.Set(); release.Wait(TimeSpan.FromSeconds(2)); finished.Set(); } };
+        var slow = new Fake { OnRead = _ => { reached.Set(); release.Wait(TimeSpan.FromSeconds(10)); finished.Set(); } };
         var perf = new ReadBudget();
-        var timed = new Session(slow, () => Environment.TickCount64, perf) { Enabled = true };
+        var timed = new Session(slow, () => slow.Time, perf) { Enabled = true };
         Require(!timed.Prepare(), "slow native reader bypass");
-        Require(reached.Wait(TimeSpan.FromSeconds(2)), "slow reader started");
+        Require(reached.Wait(TimeSpan.FromSeconds(5)), "slow reader started");
         Require(!timed.Prepare() && slow.Reads == 1, "no second job while delayed read held");
         slow.Version++; slow.Text = "# Replacement"; release.Set();
-        Require(finished.Wait(TimeSpan.FromSeconds(2)), "worker released");
-        Require(SpinWait.SpinUntil(() => perf.Run(() => new object(), new Deadline(() => Environment.TickCount64, Environment.TickCount64 + 100)) != null, 2000), "worker quiescent");
+        Require(finished.Wait(TimeSpan.FromSeconds(5)), "worker released");
+        Require(SpinWait.SpinUntil(() => perf.Run(() => new object(), new Deadline(() => 0, 100)) != null, 5000), "worker quiescent");
         Require(slow.Writes == 0 && slow.Text == "# Replacement" && !timed.Busy, "expired result discarded");
         Console.WriteLine($"Transaction checks {count} passed");
         return count;
