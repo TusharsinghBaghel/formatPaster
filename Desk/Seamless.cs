@@ -9,6 +9,7 @@ internal sealed class Seamless(Action<Warning> warning)
     volatile bool paused = true;
     nint hook;
     Session? session;
+    PasteFlow? flow;
     Callback? callback;
     Stamp? staged;
     long lastWarn;
@@ -36,6 +37,7 @@ internal sealed class Seamless(Action<Warning> warning)
             using var dispatch = new Control { Visible = false };
             var desktop = new Desktop(dispatch.Handle);
             session = new(desktop, () => Environment.TickCount64, new ReadBudget(), () => !paused);
+            flow = new PasteFlow(session, static message => CallNextHookEx(0, message.Code, message.Message, message.Info));
             callback = Observe;
             using var timer = new System.Windows.Forms.Timer { Interval = 125 };
             timer.Tick += (_, _) =>
@@ -64,14 +66,14 @@ internal sealed class Seamless(Action<Warning> warning)
     static bool Down(int key) => GetAsyncKeyState(key) < 0;
     nint Observe(int code, nint message, nint info)
     {
+        bool physicalPaste = false;
         try
         {
-            if (!paused && code == 0 && message == 0x100 &&
-                Shortcut.Matches(Marshal.ReadInt32(info), Marshal.ReadInt32(info, 8), Down))
-                session?.Prepare(staged);
+            physicalPaste = !paused && code == 0 && message == 0x100 &&
+                Shortcut.Matches(Marshal.ReadInt32(info), Marshal.ReadInt32(info, 8), Down);
         }
-        catch (Exception) { /* The physical key must always continue down the hook chain. */ }
-        return CallNextHookEx(0, code, message, info);
+        catch (Exception) { /* Forward unchanged even on metadata failure. */ }
+        return flow!.Relay(new(code, message, info), physicalPaste, staged);
     }
 
     void Uninstall()

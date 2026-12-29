@@ -1,46 +1,13 @@
 using System.Text;
-using System.Text.RegularExpressions;
-using System.Net;
 namespace PasteLens;
 
 public enum Target { Plain, Word, Excel, WhatsApp, Markdown, Original }
 public record Payload(string Text, string? Html, List<string> Notes);
-public static class Writer
+public static partial class Writer
 {
-    static readonly Regex Parts = new(@"`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|\[([^\]]+)\]\((https?://[^()\s]+)\)", RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    static string H(string s) => WebUtility.HtmlEncode(s);
-    static string Inline(string s, Target mode)
-    {
-        bool html = mode == Target.Word, chat = mode == Target.WhatsApp;
-        var result = new StringBuilder();
-        int pos = 0;
-        string Raw(string x) => html ? H(x) : x;
-        foreach (Match m in Parts.Matches(s))
-        {
-            result.Append(Raw(s[pos..m.Index]));
-            pos = m.Index + m.Length;
-            var g = m.Groups;
-            if (g[6].Success)
-            {
-                string url = g[7].Value, label = g[6].Value;
-                if (html && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.UserInfo == "" && uri.Host.Length > 0)
-                    result.Append($"<a href=\"{H(url)}\">{H(label)}</a>");
-                else result.Append(Raw(label + " (" + url + ")"));
-                continue;
-            }
-            int k = Enumerable.Range(1, 5).First(i => g[i].Success);
-            var (tag, token) = k switch { 1 => ("code", "`"), 4 => ("s", "~"), 5 => ("em", "_"), _ => ("strong", "*") };
-            string value = g[k].Value;
-            bool embedded = k != 1 && ((m.Index > 0 && char.IsLetterOrDigit(s[m.Index - 1])) ||
-                (pos < s.Length && char.IsLetterOrDigit(s[pos])));
-            if (value.Trim() != value || embedded || (m.Index > 0 && s[m.Index - 1] == '\\')) result.Append(Raw(m.Value));
-            else result.Append(html ? $"<{tag}>{H(value)}</{tag}>" : chat ? token + value + token : value);
-        }
-        return result.Append(Raw(s[pos..])).ToString();
-    }
     static string Table(Grid g, Target mode)
     {
-        string Value(string x) => mode == Target.Excel ? (g.Markdown ? x.Replace("\\|", "|") : x) : g.Markdown ? Inline(x.Replace("\\|", "|"), mode) : mode == Target.Word ? H(x) : x;
+        string Value(string x) => mode == Target.Excel ? (g.Markdown ? x.Replace("\\|", "|") : x) : g.Markdown ? Inline(x.Replace("\\|", "|"), mode == Target.WhatsApp ? Target.Plain : mode) : mode == Target.Word ? H(x) : x;
         if (mode == Target.Word)
         {
             var sb = new StringBuilder("<table border=\"1\" cellspacing=\"0\" cellpadding=\"5\">");
@@ -55,8 +22,7 @@ public static class Writer
         }
         if (mode == Target.Excel) return string.Join("\n", g.Rows.Select(row => string.Join("\t", row.Select(x => Spreadsheet.Cell(Value(x))))));
         var rows = g.Rows.Select(row => row.Select(Value).ToArray()).ToArray();
-        var widths = rows[0].Select((_, c) => Math.Min(32, rows.Max(r => r[c].Length))).ToArray();
-        var body = string.Join("\n", rows.Select(row => string.Join(" | ", row.Select((x, i) => i == row.Length - 1 ? x : x.PadRight(widths[i])))));
+        var body = Columns.Align(rows);
         return mode == Target.WhatsApp ? Fence(body) : body;
     }
     static string Fence(string s) => s.Contains("```") ? s : "```\n" + s + "\n```";
@@ -78,35 +44,40 @@ public static class Writer
             return $"<p style=\"margin:0;white-space:pre-wrap\">{prefix}{(value == "" ? "&nbsp;" : value)}</p>";
         }
         if (l.Level > 0 && mode == Target.WhatsApp) return "*" + Inline(l.Text, Target.Plain) + "*";
-        return prefix + value;
+        return new string(' ', l.Indent) + prefix + value;
     }
     static string Rich(List<Block> blocks)
     {
         var result = new StringBuilder();
-        string? list = null;
+        var lists = new Stack<(int Indent, string Tag)>();
+        void Close()
+        {
+            var (_, tag) = lists.Pop();
+            result.Append("</li></").Append(tag).Append('>');
+        }
         foreach (var b in blocks)
         {
-            if (b is Line { Marker.Length: > 0 } l)
+            if (b is not Line { Marker.Length: > 0 } l)
             {
-                bool numbered = l.Marker.Length > 1;
-                string tag = numbered ? "ol" : "ul";
-                if (list != tag)
-                {
-                    if (list != null) result.Append($"</{list}>");
-                    result.Append($"<{tag}>");
-                    list = tag;
-                }
-                var value = numbered ? $" value=\"{l.Marker[..^1]}\"" : "";
-                result.Append($"<li{value}>{Inline(l.Text, Target.Word)}</li>");
-            }
-            else
-            {
-                if (list != null) result.Append($"</{list}>");
-                list = null;
+                while (lists.Count > 0) Close();
                 result.Append(Format(b, Target.Word));
+                continue;
             }
+            bool numbered = l.Marker.Length > 1;
+            string tag = numbered ? "ol" : "ul";
+            while (lists.Count > 0 && lists.Peek().Indent > l.Indent) Close();
+            if (lists.Count > 0 && lists.Peek().Indent == l.Indent && lists.Peek().Tag != tag) Close();
+            if (lists.Count == 0 || lists.Peek().Indent < l.Indent)
+            {
+                result.Append('<').Append(tag).Append('>');
+                lists.Push((l.Indent, tag));
+            }
+            else result.Append("</li>");
+            result.Append("<li");
+            if (numbered) result.Append(" value=\"").Append(l.Marker.AsSpan(0, l.Marker.Length-1)).Append('"');
+            result.Append('>').Append(Inline(l.Text, Target.Word));
         }
-        if (list != null) result.Append($"</{list}>");
+        while (lists.Count > 0) Close();
         return result.ToString();
     }
     public static Payload Make(string s, Target target, bool infer = true)

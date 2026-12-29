@@ -11,7 +11,7 @@ core='\n'.join(f.read_text() for f in sorted(Path("Core").glob('*.cs')))
 checks={
  "no input injection API or shell execution":not re.search(r'\b(SendInput|keybd_event|SendKeys|PostMessage|ShellExecute|Process\.Start|WM_PASTE)\b',sources+core),
  "no network or persistent clipboard write APIs":not re.search(r'\b(HttpClient|WebClient|Socket|WebRequest|FileStream|File|Directory|Registry|Clipboard\.Set)\b',sources+core),
- "single native forwarding point": tray.count('CallNextHookEx(')==2 and 'return CallNextHookEx' in tray,
+ "single native forwarding point": tray.count('CallNextHookEx(')==2 and 'return flow!.Relay' in tray and 'static message => CallNextHookEx' in tray,
  "seamless opt-in":'toggle.Click' in tray and tray.find('hook = SetWindowsHookExW')>tray.find('toggle.Click'),
  "no automatic hook installation on startup":not re.search(r'hook\s*=\s*SetWindowsHookExW',tray.split('toggle.Click')[0]),
  "uses focused child and foreground":'GetGUIThreadInfo' in desktop and 'GetForegroundWindow' in desktop,
@@ -23,7 +23,7 @@ checks={
  "single cancel path in modeless preview":'cancel.Click' in view or 'Keys.Escape' in view,
  "bounded work before side effects":'Deadline' in core and 'Deadline' in desktop,
  "restoration does not reread arbitrarily sized temporary output": 'var prior = Unicode();' not in desktop,
- "no blocking conversion callback":'new ReadBudget()' in tray and 'new Thread(Pump)' in tray and 'Writer.' not in tray.split('nint Observe(')[1].split('return CallNextHookEx')[0],
+ "no blocking conversion callback":'new ReadBudget()' in tray and 'new Thread(Pump)' in tray and 'Writer.' not in tray.split('nint Observe(')[1].split('return flow!.Relay')[0],
  "no startup balloon when shortcut available":'Notice(registered ?' not in tray,
 }
 for name,ok in checks.items():
