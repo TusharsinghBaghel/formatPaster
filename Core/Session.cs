@@ -176,13 +176,8 @@ public static class Automatic
     public static Payload? Convert(string text, Target mode)
     {
         if (text.Length is 0 or > 12000) return null;
-        var doc = Reader.Read(text, false);
-        if (doc.Notes.Any(note => !note.StartsWith("Terminal colour", StringComparison.Ordinal))) return null;
-        bool structured = doc.Blocks.Any(b => b is Grid or Code or Line { Level: > 0 } or Line { Marker.Length: > 0 });
-        if (!structured && !text.Contains("**") && !text.Contains("](")) return null;
-        if (mode == Target.Excel && doc.Blocks.Any(b => b is not Grid and not Line { Text: "" })) return null;
-        var data = Writer.Make(text, mode, false);
-        return data.Html == null && data.Text == text ? null : data;
+        try { return Writer.Build(text, mode, false, true); }
+        catch (ArgumentException) { return null; }
     }
 }
 

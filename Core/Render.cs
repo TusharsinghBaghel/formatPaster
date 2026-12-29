@@ -38,11 +38,6 @@ public static class Writer
         }
         return result.Append(Raw(s[pos..])).ToString();
     }
-    static string SafeCell(string s)
-    {
-        if (s.Length > 32766 || s.Any(char.IsControl)) throw new ArgumentException("Excel cell too long or contains control characters. Use Original.");
-        return s.Length == 0 ? "" : "'" + s;
-    }
     static string Table(Grid g, Target mode)
     {
         string Value(string x) => mode == Target.Excel ? (g.Markdown ? x.Replace("\\|", "|") : x) : g.Markdown ? Inline(x.Replace("\\|", "|"), mode) : mode == Target.Word ? H(x) : x;
@@ -58,7 +53,7 @@ public static class Writer
             }
             return sb.Append("</table>").ToString();
         }
-        if (mode == Target.Excel) return string.Join("\n", g.Rows.Select(row => string.Join("\t", row.Select(x => SafeCell(Value(x))))));
+        if (mode == Target.Excel) return string.Join("\n", g.Rows.Select(row => string.Join("\t", row.Select(x => Spreadsheet.Cell(Value(x))))));
         var rows = g.Rows.Select(row => row.Select(Value).ToArray()).ToArray();
         var widths = rows[0].Select((_, c) => Math.Min(32, rows.Max(r => r[c].Length))).ToArray();
         var body = string.Join("\n", rows.Select(row => string.Join(" | ", row.Select((x, i) => i == row.Length - 1 ? x : x.PadRight(widths[i])))));
@@ -116,18 +111,48 @@ public static class Writer
     }
     public static Payload Make(string s, Target target, bool infer = true)
     {
-        var doc = Reader.Read(s, infer);
-        if (target is Target.Original or Target.Markdown) return new(s, null, []);
-        var notes = doc.Notes;
-        if (target == Target.Excel) notes.Add("Text-only cells. Leading apostrophes may be visible.");
+        if (target is Target.Original or Target.Markdown)
+        {
+            Reader.Validate(s);
+            return new(s, null, []);
+        }
+        return Build(s, target, infer, false)!;
+    }
+
+    internal static Payload? Build(string source,Target target,bool infer,bool automatic)
+    {
+        var notes = new List<string>();
+        string clean=Reader.Clean(source,notes);
+        const string excelNote = "Text-only cells. Leading apostrophes may be visible.";
+        if(target==Target.Excel&&clean.Contains('\t'))
+        {
+            // TSV wins over heading/list/fence syntax, even for a single row.
+            notes.Add(excelNote);
+            return new(Spreadsheet.Literal(clean),null,notes);
+        }
+
+        var doc = Reader.Parse(clean, infer, notes);
+        notes=doc.Notes;
+        bool hasGrid=doc.Blocks.Any(b=>b is Grid);
+        if(target==Target.Excel)
+        {
+            notes.Add(excelNote);
+            bool protect=Spreadsheet.NeedsText(clean);
+            bool onlyTables=hasGrid&&doc.Blocks.All(b=>b is Grid or Line{Text:""});
+            if(automatic&&(!onlyTables||doc.NeedsReview)&&!protect)return null;
+            if(!hasGrid||automatic&&(!onlyTables||doc.NeedsReview))
+                return new(Spreadsheet.Literal(clean),null,notes);
+        }
+        if(automatic&&doc.NeedsReview)return null;
         if (target == Target.WhatsApp) notes.Add("Chat formatting depends on client. Wide tables may wrap.");
         string Text(Block b)
         {
             if (target == Target.Excel && b is not Grid)
-                return string.Join("\n", (b is Line { Level: 0, Marker: "" } raw ? raw.Text : Format(b, Target.Plain)).Split('\n').Select(row => string.Join("\t", row.Split('\t').Select(SafeCell))));
+                return Spreadsheet.Literal(b is Line l ? l.Marker==""?l.Text:l.Marker+" "+l.Text : ((Code)b).Text);
             return Format(b, target == Target.Word ? Target.Plain : target);
         }
-        var text = string.Join("\n", doc.Blocks.Select(Text)).ReplaceLineEndings("\r\n");
+        string text = string.Join("\n", doc.Blocks.Select(Text)).ReplaceLineEndings("\r\n");
+        if(automatic&&(string.IsNullOrWhiteSpace(text)||text==clean.ReplaceLineEndings("\r\n")&&!(target==Target.Word&&hasGrid)))return null;
         var html = target == Target.Word ? Rich(doc.Blocks) : null;
         return new(text, html, notes);
     }

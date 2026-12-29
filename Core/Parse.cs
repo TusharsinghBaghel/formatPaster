@@ -6,7 +6,7 @@ public abstract record Block;
 public record Line(string Text, int Level = 0, string Marker = "") : Block;
 public record Code(string Text) : Block;
 public record Grid(string[][] Rows, bool Header, bool Markdown, bool Inferred) : Block;
-public record Document(List<Block> Blocks, List<string> Notes);
+public record Document(List<Block> Blocks, List<string> Notes, bool NeedsReview);
 public static class Reader
 {
     const RegexOptions Options = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
@@ -29,18 +29,49 @@ public static class Reader
         if (start < s.Length) cells.Add(s[start..].Trim());
         return cells.ToArray();
     }
-    public static Document Read(string source, bool infer = true)
+    public const int MaxInput = 200000;
+    internal static void Validate(string source)
     {
-        if (source.Length > 200000 || source.Contains('\0')) throw new ArgumentException("Use up to 200,000 characters without NUL.");
-        var lines = source.ReplaceLineEndings("\n").Split('\n');
-        if (lines.Length > 10000) throw new ArgumentException("Select at most 10,000 lines.");
-        var blocks = new List<Block>();
-        var notes = new List<string>();
-        if (source.Contains('\x1b'))
+        if (source.Length > MaxInput || source.Contains('\0')) throw new ArgumentException("Use up to 200,000 characters without NUL.");
+        int lines=1;
+        for(int i=0;i<source.Length;i++)
         {
-            lines = lines.Select(x => Ansi.Replace(x, "")).ToArray();
+            char ch=source[i];
+            if(char.IsSurrogate(ch)){
+                if(!char.IsSurrogatePair(source,i)) throw new ArgumentException("Input contains incomplete Unicode.");
+                i++;
+            }
+            else if(ch is '\n' or '\r' or '\f' or '\u0085' or '\u2028' or '\u2029'){
+                if(ch=='\r'&&i+1<source.Length&&source[i+1]=='\n')i++;
+                if(++lines>10000)throw new ArgumentException("Select at most 10,000 lines.");
+            }
+        }
+    }
+
+    internal static string Clean(string source, List<string> notes)
+    {
+        Validate(source);
+        string normalized=source.ReplaceLineEndings("\n");
+        if(normalized.Contains('\x1b')){
+            normalized=Ansi.Replace(normalized, "");
             notes.Add("Terminal colour sequences removed.");
         }
+        if(normalized.Any(c=>char.IsControl(c)&&c is not ('\n' or '\t')))
+            throw new ArgumentException("Unsupported control characters. Only text and terminal colours are accepted.");
+        return normalized;
+    }
+
+    public static Document Read(string source, bool infer = true)
+    {
+        var notes=new List<string>();
+        return Parse(Clean(source,notes),infer,notes);
+    }
+
+    internal static Document Parse(string normalized,bool infer,List<string> notes)
+    {
+        int initialNotes = notes.Count;
+        var lines = normalized.Split('\n');
+        var blocks = new List<Block>();
         for (int i = 0; i < lines.Length;)
         {
             var s = lines[i]; var t = s.Trim();
@@ -63,7 +94,7 @@ public static class Reader
             }
             i++;
         }
-        return new(blocks, notes.Distinct().ToList());
+        return new(blocks, notes.Distinct().ToList(), notes.Count != initialNotes);
     }
     static bool Table(string[] a, ref int i, bool infer, List<Block> blocks, List<string> notes)
     {

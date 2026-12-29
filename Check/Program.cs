@@ -1,4 +1,5 @@
 using PasteLens;
+if(args.Contains("--spreadsheet")){Environment.ExitCode=SpreadsheetChecks.Run()==0?0:1;return;}
 if(args.Contains("--transactions")){Transactions.Run();return;}
 if(args.Contains("--audit")){Environment.ExitCode=Audit.Run()==0?0:1;return;}
 int count = 0;
