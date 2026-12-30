@@ -17,7 +17,7 @@ internal static class RaceChecks
         s.Prepare();
         f.FailFocus = true;
         Check(!s.Prepare() && !s.Busy && f.Text == "# Heading", "failed focus probe must not pass prior destination text");
-        var expired = new Fake { Text = "0001\t=1", Window = new(9, 81, "excel") };
+        var expired = new Fake { Text = "0001\t=1", Window = new(9, 81, "excel", 5) };
         var exp = new Session(expired, () => expired.Time) { Enabled = true };
         exp.Prepare();
         expired.Time = 20000;
@@ -27,7 +27,7 @@ internal static class RaceChecks
         expired.Text = "0002\t=2"; expired.Version++;
         Check(exp.Prepare() && expired.Text == "'0002\t'=2", "fresh source after expired lease");
 
-        var fault = new Fake { Text = "0001\t-7", Window = new(8, 44, "excel") };
+        var fault = new Fake { Text = "0001\t-7", Window = new(8, 44, "excel", 5) };
         var failed = new Session(fault, () => fault.Time) { Enabled = true };
         failed.Prepare();
         fault.Fail = WriteState.Failed;

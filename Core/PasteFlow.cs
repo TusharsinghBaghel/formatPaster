@@ -8,14 +8,20 @@ public sealed class PasteFlow(Session session, Func<HookMessage, nint> next)
     bool forwarding;
     public nint Relay(HookMessage message, bool paste, Stamp? staged = null)
     {
-        if (!paste || forwarding) return next(message);
+        if (!paste || forwarding)
+        {
+            try { return next(message); }
+            catch (Exception) { return 0; }
+        }
         forwarding = true;
         bool prepared = false, accepted = false;
         try
         {
             try { prepared = session.Prepare(staged); }
             catch (Exception) { /* Preparation cannot consume the physical event. */ }
-            nint result = next(message);
+            nint result;
+            try { result = next(message); }
+            catch (Exception) { return 0; } // No replay. Undo the pending change and allow Windows to continue.
             accepted = result == 0;
             return result;
         }

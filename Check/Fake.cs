@@ -6,6 +6,8 @@ internal sealed class Fake : IDesktop
     public nint Owner = 100;
     public Action<Fake>? OnRead;
     public Action<Fake>? BeforeOpen;
+    public Action<Fake>? AfterCommit;
+    public bool AdvanceOnFailure;
     public Action<Fake>? OnCommit { get; set; }
     public int FocusDelay; public bool FailFocus;
     public Focus Window = new(1, 42, "WINWORD", 2);
@@ -35,11 +37,11 @@ internal sealed class Fake : IDesktop
         if (Switch) Window = default;
         if (Locked) return new(WriteState.Unavailable);
         if (!Current.Valid || change.Before.Stamp != Current || change.Before.Text != Text ||
-            change.Target != null && Window != change.Target || change.Deadline?.Expired == true)
+            change.Target != null && Window != change.Target || change.Deadline?.Expired == true || change.CanCommit?.Invoke() == false)
             return new(WriteState.Changed);
         if (Fail is { } failure)
         {
-            if (failure == WriteState.RolledBack) Version++;
+            if (failure == WriteState.RolledBack || AdvanceOnFailure) Version++;
             return new(failure, Current);
         }
         Writes++;
@@ -47,6 +49,8 @@ internal sealed class Fake : IDesktop
         Html = change.After.Html;
         Owner = 101;
         Version++;
-        return new(WriteState.Applied, Current);
+        var receipt = Current;
+        AfterCommit?.Invoke(this);
+        return new(WriteState.Applied, receipt);
     }
 }

@@ -90,7 +90,7 @@ internal static class Audit
         });
         Test("clipboard/non-target foreground", () =>
         {
-            var f = new Fake { Window = new(9, 3, "powershell") }; return !Start(f).Prepare() && f.Reads == 0;
+            var f = new Fake { Window = new(9, 3, "powershell", 5) }; return !Start(f).Prepare() && f.Reads == 0;
         });
         Test("clipboard/disabled while reading", () =>
         {
@@ -119,17 +119,17 @@ internal static class Audit
             Test("excel/manual preserve literal " + v, () => Writer.Make(v, Target.Excel).Text == expected);
             Test("excel/automatic guard " + v, () =>
             {
-                var f = new Fake { Window = new(5, 8, "EXCEL"), Text = v }; return Start(f).Prepare() && f.Text == expected;
+                var f = new Fake { Window = new(5, 8, "EXCEL", 5), Text = v }; return Start(f).Prepare() && f.Text == expected;
             });
         }
         Test("excel/plain mixed leading zero rows", () =>
         {
-            var f = new Fake { Window = new(5, 8, "EXCEL"), Text = "ID\n0024\n-3.00\n=9" };
+            var f = new Fake { Window = new(5, 8, "EXCEL", 5), Text = "ID\n0024\n-3.00\n=9" };
             return Start(f).Prepare() && f.Text == "'ID\r\n'0024\r\n'-3.00\r\n'=9";
         });
         Test("excel/formula after a row break", () =>
         {
-            var f = new Fake { Window = new(5, 8, "excel"), Text = "a\tb\n001\t=1\n=2" };
+            var f = new Fake { Window = new(5, 8, "excel", 5), Text = "a\tb\n001\t=1\n=2" };
             return Start(f).Prepare() && f.Text == "'a\t'b\r\n'001\t'=1\r\n'=2";
         });
         Test("excel/TSV sample from terminal stays literal", () => Writer.Make("Label\tID\n```\t001\n- 1\t=3", Target.Excel).Text == "'Label\t'ID\r\n'```\t'001\r\n'- 1\t'=3");

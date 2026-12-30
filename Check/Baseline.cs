@@ -96,11 +96,11 @@ internal static class Baseline
             var f = new Fake { Text = "Name   Key\n----   ---\nAda    001" };
             var session = new Session(f, () => f.Time) { Enabled = true };
             Assert(session.Prepare(), "spaced rule");
-            f.Window = new(2, 54, "Excel");
+            f.Window = new(2, 54, "Excel", 5);
             Assert(session.Prepare() && f.Text == "'Name\t'Key\r\n'Ada\t'001", "fast switch");
-            f.Window = new(3, 55, "unknown");
+            f.Window = new(3, 55, "unknown", 5);
             Assert(!session.Prepare() && f.Text.StartsWith("Name   Key"), "fast native");
-            f.Window = new(4, 56, "WhatsApp");
+            f.Window = new(4, 56, "WhatsApp", 5);
             f.Text = "Name   Key\nAda    001\nTom    002";
             Assert(!session.Prepare(), "avoid ambiguous");
             f.Text = "# Here";

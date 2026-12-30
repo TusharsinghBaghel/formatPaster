@@ -5,6 +5,7 @@ var suites = new Dictionary<string, Func<int>>
     ["--transactions"] = Transactions.Run,
     ["--hook"] = HookChecks.Run,
     ["--races"] = RaceChecks.Run,
+    ["--recovery"] = RecoveryChecks.Run,
     ["--spreadsheet"] = SpreadsheetChecks.Run,
     ["--typed"] = TypedChecks.Run,
     ["--payload"] = PayloadChecks.Run,

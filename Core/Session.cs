@@ -12,7 +12,7 @@ public readonly record struct Deadline(Func<long> Clock, long Until)
     public int Remaining => (int)Math.Clamp(Until - Clock(), 0, int.MaxValue);
     public bool Expired => Remaining == 0;
 }
-public sealed record Change(Clip Before, Payload After, Focus? Target = null, Deadline? Deadline = null);
+public sealed record Change(Clip Before, Payload After, Focus? Target = null, Deadline? Deadline = null, Func<bool>? CanCommit = null);
 public enum WriteState { Unavailable, Changed, Applied, RolledBack, Failed }
 public readonly record struct WriteResult(WriteState State, Stamp Stamp = default)
 {
@@ -58,7 +58,7 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
     Stamp? abandoned;
     bool processing;
     const int RestoreAfter = 1350, RetryWindow = 10000, MaxPrepareMs = 35;
-    public static Target? Detect(string name) => name.ToLowerInvariant() switch
+    public static Target? Detect(string? name) => name?.ToLowerInvariant() switch
     {
         "winword" => Target.Word,
         "excel" => Target.Excel,
@@ -67,7 +67,18 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
         _ => null
     };
     public bool Busy => pending != null;
+    public bool Settled
+    {
+        get
+        {
+            if (processing || Busy) return false;
+            if (abandoned is not { } suspect) return true;
+            var current = desktop.Current;
+            return current.Valid && current != suspect;
+        }
+    }
     public bool Enabled { get; set; }
+    bool Allowed() => Enabled && permitted?.Invoke() != false;
     public Warning Notice { get; private set; }
     public Warning TakeNotice()
     {
@@ -93,35 +104,46 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
             Notice = Warning.RestoreExpired;
         }
     }
-    void Restore(bool force)
+    void Abandon(Stamp fallback, Stamp receipt, Warning warning)
     {
-        if (pending is not { } p) return;
+        // Recovery may have changed the clipboard sequence even on error.
+        // Retain only that identity, never an unbounded copy of the original.
+        abandoned = receipt.Valid ? receipt : fallback;
+        pending = null;
+        Notice = warning;
+    }
+
+    Stamp? Restore(bool force)
+    {
+        if (pending is not { } p) return null;
         var current = desktop.Current;
-        if (current.Valid && current != p.Temporary.Stamp) { pending = null; return; }
+        if (current.Valid && current != p.Temporary.Stamp) { pending = null; return null; }
         ExpireIfNecessary();
-        if (!current.Valid || pending == null || (!force && now() < p.Due)) return;
+        if (!current.Valid || pending == null || (!force && now() < p.Due)) return null;
         var result = desktop.Replace(new(p.Temporary, new(p.Original, null, [])));
         switch (result.State)
         {
-            case WriteState.Applied:
+            case WriteState.Applied when result.Success && result.Stamp.Owner == p.Temporary.Stamp.Owner:
+                pending = null;
+                return result.Stamp;
             case WriteState.Changed:
                 pending = null;
                 break;
+            case WriteState.Applied:
             case WriteState.Failed:
-                abandoned = p.Temporary.Stamp;
-                pending = null;
-                Notice = Warning.WriteFailed;
+                Abandon(p.Temporary.Stamp, result.Stamp, Warning.WriteFailed);
                 break;
             case WriteState.RolledBack:
-                if (result.Stamp.Valid)
+                if (result.Stamp.Valid && result.Stamp.Owner == p.Temporary.Stamp.Owner)
                     pending = p with { Temporary = p.Temporary with { Stamp = result.Stamp } };
-                else { abandoned = p.Temporary.Stamp; pending = null; Notice = Warning.RestoreExpired; }
+                else Abandon(p.Temporary.Stamp, result.Stamp, Warning.RestoreExpired);
                 break;
         }
+        return null;
     }
     public bool Prepare(Stamp? staged = null)
     {
-        if (!Enabled || processing || permitted?.Invoke() == false) return false;
+        if (processing || !Allowed()) return false;
         processing = true;
         try { return OnPaste(staged); }
         catch (Exception) { return false; }
@@ -150,21 +172,20 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
             if (stamp != p.Temporary.Stamp) pending = null;
             else
             {
-                Restore(true);
-                if (Busy) return false;
-                // The source may have been recopied during restoration.
-                stamp = desktop.Current;
-                if (!stamp.Valid || stamp == abandoned || stamp.Owner != p.Temporary.Stamp.Owner) return false;
+                // Even a recopy by the same owner invalidates this paste. Only
+                // the precise receipt for a successful restore can be reused.
+                if (Restore(true) is not { } restored || desktop.Current != restored) return false;
+                stamp = restored;
             }
         }
-        if (focus.Window == 0 || Detect(focus.Name) is not Target mode || deadline.Expired) return false;
+        if (focus.Window == 0 || focus.Process == 0 || focus.Control == 0 || Detect(focus.Name) is not Target mode || deadline.Expired) return false;
         Change? ReadAndConvert()
         {
             if (deadline.Expired || desktop.Current != stamp ||
                 desktop.Read(true, stamp) is not { Simple: true } clip || clip.Stamp != stamp ||
                 deadline.Expired || clip.Text.Length is 0 or > 12000) return null;
             var data = Automatic.Convert(clip.Text, mode);
-            return data == null ? null : new(clip, data, focus, deadline);
+            return data == null ? null : new(clip, data, focus, deadline, Allowed);
         }
         Change? change = worker == null ? ReadAndConvert() : worker.Run(ReadAndConvert, deadline);
         if (change == null || !Enabled || deadline.Expired || desktop.Active() != focus ||
@@ -172,7 +193,8 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
         var result = desktop.Replace(change);
         if (!result.Success)
         {
-            if (result.State == WriteState.Failed) Notice = Warning.WriteFailed;
+            if (result.State is WriteState.Failed or WriteState.Applied)
+                Abandon(stamp, result.Stamp, Warning.WriteFailed);
             if (result.State == WriteState.RolledBack) Notice = Warning.Recovered;
             return false;
         }

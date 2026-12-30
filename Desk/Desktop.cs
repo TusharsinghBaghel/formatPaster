@@ -58,6 +58,7 @@ internal sealed class Desktop(nint owner) : IDesktop
         var info = new GuiInfo { Size = Marshal.SizeOf<GuiInfo>() };
         if (thread == 0 || pid == 0 || !GetGUIThreadInfo(thread, ref info) ||
             info.Focus == 0 || info.Active != window || info.MenuOwner != 0 || info.MoveSize != 0) return default;
+        if (GetWindowThreadProcessId(info.Focus, out uint focusedPid) == 0 || focusedPid != pid) return default;
         using var process = Process.GetProcessById((int)pid);
         return new(window, pid, process.ProcessName, info.Focus);
     }
@@ -172,15 +173,16 @@ internal sealed class Desktop(nint owner) : IDesktop
             if (currentText == null) return new(WriteState.Unavailable);
             if (currentText != expected.Text ||
                 change.Target is { } target && Active() != target || expected.Stamp != Current ||
-                change.Deadline?.Expired == true) return new(WriteState.Changed);
+                change.Deadline?.Expired == true || change.CanCommit?.Invoke() == false) return new(WriteState.Changed);
             state = Transfer.Commit(batch, rich, previousRich);
         }
         finally { CloseClipboard(); }
-        if (state is WriteState.Unavailable or WriteState.Failed) return new(state);
+        if (state == WriteState.Unavailable) return new(state);
         // Windows can synthesize text formats while closing. Sample the receipt after close
         // and only accept the stamp if this message window still owns the clipboard.
         var receipt = Current;
         if (!receipt.Valid) return new(WriteState.Failed);
+        if (state == WriteState.Failed) return new(state, receipt.Owner == owner ? receipt : default);
         return receipt.Owner == owner ? new(state, receipt) : new(WriteState.Changed);
     }
 }

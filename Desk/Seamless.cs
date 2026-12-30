@@ -117,7 +117,7 @@ internal sealed class Seamless(Action<Warning> warning)
     {
         paused = true;
         if (background == null) return Task.FromResult(true);
-        return Dispatch(() => { session!.Tick(true); return !session.Busy; });
+        return Dispatch(() => { session!.Tick(true); return session.Settled; });
     }
 
     public Task<bool> Resume(Stamp? manual)
@@ -139,12 +139,12 @@ internal sealed class Seamless(Action<Warning> warning)
         {
             Uninstall();
             session!.Tick(true);
-            return !session.Busy;
+            return session.Settled;
         });
         for (int retry = 0; !restored && retry < 8; retry++)
         {
             await Task.Delay(125);
-            restored = await Dispatch(() => { session!.Tick(true); return !session.Busy; });
+            restored = await Dispatch(() => { session!.Tick(true); return session.Settled; });
         }
         await Dispatch(() => { Application.ExitThread(); return true; });
         return restored;
