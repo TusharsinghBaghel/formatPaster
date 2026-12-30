@@ -104,16 +104,24 @@ internal static class Program
         var applied = desktop.Replace(new(clip, rich));
         Require(lab.Track(applied), "Word transfer owned after close");
         Require(desktop.Read(true) == null, "rich source bypassed by seamless reader");
-        Require(lab.VerifyFormats(Writer.ClipboardHtml(rich.Html!)), "exact CF_HTML bytes, order and private marker");
+        Require(lab.VerifyFormats("HTML Format", Writer.ClipboardHtml(rich.Html!) + "\0"), "exact CF_HTML bytes, order and private marker");
         var staged = desktop.Read();
         Require(staged != null && staged.Text == rich.Text, "Unicode fallback matches");
         var recovered = desktop.Replace(new(staged! with { GeneratedHtml = rich.Html }, new(Source, null, [])));
         Require(lab.Track(recovered) && desktop.Read(true)?.Text == Source, "conditional restoration");
         var original = desktop.Read(true)!;
-        var cells = Writer.Make("0001\t-2.50\t=1+1", Target.Excel);
+        var cells = Writer.Make("0001\t-2.50\t=1+1\t東京 👩🏽‍💻\tA&B", Target.Excel);
+        Require(desktop.Replace(new(original, cells with { Html = rich.Html })).State == WriteState.Unavailable &&
+            desktop.Current == original.Stamp, "conflicting rich formats refused before clearing");
         Require(lab.Track(desktop.Replace(new(original, cells))), "guarded TSV transfer");
-        Require(desktop.Read(true)?.Text == "'0001\t'-2.50\t'=1+1", "literal signed and formula text");
+        Require(desktop.Read(true) == null, "typed clipboard bypassed by automatic reader");
+        Require(lab.VerifyFormats("XML Spreadsheet", cells.SpreadsheetXml!), "exact UTF-8 spreadsheet data, order and marker");
+        var sheet = desktop.Read();
+        Require(sheet?.Formats.Contains("XML Spreadsheet") == true &&
+            sheet.Text == "'0001\t'-2.50\t'=1+1\t'東京 👩🏽‍💻\t'A&B", "guarded Unicode fallback with literal formula text");
         Require(desktop.Replace(new(original, rich)).State == WriteState.Changed, "newer data preserved");
+        var restored = desktop.Replace(new(sheet! with { GeneratedSpreadsheetXml = cells.SpreadsheetXml }, new(Source, null, [])));
+        Require(lab.Track(restored) && desktop.Read(true)?.Text == Source, "spreadsheet restored to source");
         Require(lab.Clean(), "only test-owned data cleared");
         return true;
     }
@@ -176,9 +184,9 @@ internal sealed class EmptyClipboardLab(Desktop desktop, nint owner) : IDisposab
         return last == desktop.Current;
     }
 
-    public bool VerifyFormats(string expected)
+    public bool VerifyFormats(string format, string expected)
     {
-        uint html = RegisterClipboardFormat("HTML Format");
+        uint idRich = RegisterClipboardFormat(format);
         if (!OpenClipboard(0)) return false;
         try
         {
@@ -186,9 +194,10 @@ internal sealed class EmptyClipboardLab(Desktop desktop, nint owner) : IDisposab
             var ids = new List<uint>();
             for (uint id = EnumClipboardFormats(0); id != 0 && ids.Count < 128; id = EnumClipboardFormats(id))
                 ids.Add(id);
-            if (!ids.Contains(marker) || !ids.Contains(html) || ids.IndexOf(html) >= ids.IndexOf(13)) return false;
-            var bytes = Encoding.UTF8.GetBytes(expected + "\0");
-            var handle = GetClipboardData(html);
+            if (Marshal.GetLastPInvokeError() != 0 || !ids.Contains(marker) || !ids.Contains(idRich) ||
+                ids.IndexOf(marker) >= ids.IndexOf(idRich) || ids.IndexOf(idRich) >= ids.IndexOf(13)) return false;
+            var bytes = Encoding.UTF8.GetBytes(expected);
+            var handle = GetClipboardData(idRich);
             if (handle == 0 || GlobalSize(handle) < (nuint)bytes.Length) return false;
             var ptr = GlobalLock(handle);
             if (ptr == 0) return false;

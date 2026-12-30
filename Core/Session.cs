@@ -6,7 +6,7 @@ public readonly record struct Stamp(uint Version, nint Owner)
     public bool Valid => Version != 0;
 }
 
-public sealed record Clip(Stamp Stamp, string Text, bool Simple, string Formats, string? GeneratedHtml = null);
+public sealed record Clip(Stamp Stamp, string Text, bool Simple, string Formats, string? GeneratedHtml = null, string? GeneratedSpreadsheetXml = null);
 public readonly record struct Deadline(Func<long> Clock, long Until)
 {
     public int Remaining => (int)Math.Clamp(Until - Clock(), 0, int.MaxValue);
@@ -176,7 +176,8 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
             if (result.State == WriteState.RolledBack) Notice = Warning.Recovered;
             return false;
         }
-        var temporary = new Clip(result.Stamp, change.After.Text, true, "PasteLens", change.After.Html);
+        var temporary = new Clip(result.Stamp, change.After.Text, change.After.Html == null && change.After.SpreadsheetXml == null,
+            "PasteLens", change.After.Html, change.After.SpreadsheetXml);
         pending = new(change.Before.Text, temporary, focus, now() + RestoreAfter, now() + RetryWindow);
         return true;
     }

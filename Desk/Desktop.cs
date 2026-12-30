@@ -4,8 +4,8 @@ using System.Text;
 
 namespace PasteLens;
 
-// Clipboard IO is isolated here. Read is also used by a time-limited worker. Only the tray
-// thread can call Replace, with an owned message window and a fully prepared transaction.
+// Clipboard IO is isolated here. Read is also used by a time-limited worker. Only the owning
+// message thread can call Replace, with an owned message window and a fully prepared transaction.
 internal sealed class Desktop(nint owner) : IDesktop
 {
     const string U = "user32.dll", K = "kernel32.dll";
@@ -39,6 +39,7 @@ internal sealed class Desktop(nint owner) : IDesktop
 
     readonly uint privateFormat = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
     readonly uint html = RegisterClipboardFormat("HTML Format");
+    readonly uint spreadsheet = RegisterClipboardFormat("XML Spreadsheet");
     readonly uint rtf = RegisterClipboardFormat("Rich Text Format");
     public Stamp Current
     {
@@ -108,15 +109,15 @@ internal sealed class Desktop(nint owner) : IDesktop
             var value = Unicode(simpleOnly ? 12000 : 200000);
             if (value == null || stamp != Current) return null;
             return new(stamp, value, simple, "Unicode" + (ids.Contains(html) ? " + HTML" : "") +
-                (ids.Contains(rtf) ? " + RTF" : "") + (simple ? "" : " • multiple formats"));
+                (ids.Contains(rtf) ? " + RTF" : "") + (ids.Contains(spreadsheet) ? " + XML Spreadsheet" : "") + (simple ? "" : " • multiple formats"));
         }
         finally { CloseClipboard(); }
     }
 
     // No allocation, rendering or focus query is performed after the irreversible clear.
-    sealed class Batch(uint exclude, uint htmlId) : ITransfer, IDisposable
+    sealed class Batch(uint exclude, uint htmlId, uint spreadsheetId) : ITransfer, IDisposable
     {
-        readonly nint[,] handles = new nint[2, 3];
+        readonly nint[,] handles = new nint[2, (int)Part.Text + 1];
         static nint Allocate(byte[] bytes)
         {
             nint h = GlobalAlloc(0x0042, (nuint)bytes.Length); // movable, zero-initialized
@@ -127,19 +128,22 @@ internal sealed class Desktop(nint owner) : IDesktop
             finally { GlobalUnlock(h); }
             return h;
         }
-        public bool Prepare(int slot, string text, string? rich)
+        public bool Prepare(int slot, string text, string? html, string? xml, out Part? rich)
         {
-            if (exclude == 0 || (rich != null && htmlId == 0)) return false;
+            rich = html != null ? Part.Html : xml != null ? Part.Spreadsheet : null;
+            if (exclude == 0 || html != null && (htmlId == 0 || xml != null) || xml != null && spreadsheetId == 0)
+                return false;
             handles[slot, (int)Part.Private] = Allocate(new byte[4]);
             handles[slot, (int)Part.Text] = Allocate(Encoding.Unicode.GetBytes(text + "\0"));
-            if (rich != null) handles[slot, (int)Part.Html] = Allocate(Encoding.UTF8.GetBytes(Writer.ClipboardHtml(rich) + "\0"));
+            if (html != null) handles[slot, (int)Part.Html] = Allocate(Encoding.UTF8.GetBytes(Writer.ClipboardHtml(html) + "\0"));
+            if (xml != null) handles[slot, (int)Part.Spreadsheet] = Allocate(Encoding.UTF8.GetBytes(xml));
             return handles[slot, (int)Part.Private] != 0 && handles[slot, (int)Part.Text] != 0 &&
-                (rich == null || handles[slot, (int)Part.Html] != 0);
+                (!rich.HasValue || handles[slot, (int)rich.Value] != 0);
         }
         public bool Clear(bool rollback) => EmptyClipboard();
         public bool Send(Part part, bool rollback)
         {
-            uint id = part switch { Part.Private => exclude, Part.Html => htmlId, _ => UnicodeText };
+            uint id = part switch { Part.Private => exclude, Part.Html => htmlId, Part.Spreadsheet => spreadsheetId, Part.Text => UnicodeText, _ => 0 };
             ref var h = ref handles[rollback ? 1 : 0, (int)part];
             if (h == 0 || SetClipboardData(id, h) == 0) return false;
             h = 0; // The OS owns the handle now.
@@ -156,9 +160,9 @@ internal sealed class Desktop(nint owner) : IDesktop
         var expected = change.Before;
         if (owner == 0 || !expected.Stamp.Valid || expected.Stamp != Current || change.Deadline?.Expired == true)
             return new(WriteState.Changed);
-        using var batch = new Batch(privateFormat, html);
-        if (!batch.Prepare(0, change.After.Text, change.After.Html) ||
-            !batch.Prepare(1, expected.Text, expected.GeneratedHtml)) return new(WriteState.Unavailable);
+        using var batch = new Batch(privateFormat, html, spreadsheet);
+        if (!batch.Prepare(0, change.After.Text, change.After.Html, change.After.SpreadsheetXml, out var rich) ||
+            !batch.Prepare(1, expected.Text, expected.GeneratedHtml, expected.GeneratedSpreadsheetXml, out var previousRich)) return new(WriteState.Unavailable);
         if (!OpenClipboard(owner)) return new(WriteState.Unavailable);
         WriteState state;
         try
@@ -169,7 +173,7 @@ internal sealed class Desktop(nint owner) : IDesktop
             if (currentText != expected.Text ||
                 change.Target is { } target && Active() != target || expected.Stamp != Current ||
                 change.Deadline?.Expired == true) return new(WriteState.Changed);
-            state = Transfer.Commit(batch, change.After.Html != null, expected.GeneratedHtml != null);
+            state = Transfer.Commit(batch, rich, previousRich);
         }
         finally { CloseClipboard(); }
         if (state is WriteState.Unavailable or WriteState.Failed) return new(state);

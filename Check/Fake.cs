@@ -14,6 +14,7 @@ internal sealed class Fake : IDesktop
     public string Text = "# Heading";
     public bool Locked, Simple = true, Switch, Change;
     public int Reads, Writes, Delay;
+    public Change? LastChange { get; private set; }
     public string? Html { get; set; }
     public WriteState? Fail { get; set; }
     public Focus Active() { Time += FocusDelay; if (FailFocus) throw new InvalidOperationException(); return Window; }
@@ -28,6 +29,7 @@ internal sealed class Fake : IDesktop
     }
     public WriteResult Replace(Change change)
     {
+        LastChange = change;
         OnCommit?.Invoke(this);
         if (Change) Version++;
         if (Switch) Window = default;

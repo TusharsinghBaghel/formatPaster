@@ -3,13 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess, xml.etree.ElementTree as ET, zipfile, re
 
-def cli(mode, source):
-    return subprocess.run(['dotnet','Cli/bin/Release/net10.0/Cli.dll',mode],input=source.encode(),capture_output=True,timeout=15,check=True).stdout
+def cli(mode, source, *args):
+    return subprocess.run(['dotnet','Cli/bin/Release/net10.0/Cli.dll',mode,*args],input=source.encode(),capture_output=True,timeout=15,check=True).stdout
 
 def import_file(path, options, target, *files):
     args=['soffice','-env:UserInstallation='+(path/'profile').as_uri(),'--headless','--norestore','--nodefault','--nofirststartwizard',
           '--infilter='+options,'--convert-to',target,'--outdir',str(path),*[str(path/f) for f in files]]
-    result=subprocess.run(args,check=True,capture_output=True,timeout=90,text=True)
+    result=subprocess.run(args,check=True,capture_output=True,timeout=180,text=True)
     if result.stderr: print(result.stderr.strip())
 
 def check_doc(path):
@@ -42,32 +42,87 @@ def check_doc(path):
     assert not doc.findall('.//'+W+'instrText')
     print('Writer import passed. Two heading levels, 3×3 native DOCX cells, Unicode, code, list text, no field instructions.')
 
+T='{urn:oasis:names:tc:opendocument:xmlns:table:1.0}'
+O='{urn:oasis:names:tc:opendocument:xmlns:office:1.0}'
+X='{urn:oasis:names:tc:opendocument:xmlns:text:1.0}'
+S='{urn:schemas-microsoft-com:office:spreadsheet}'
+
+def odf_text(node):
+    # FODS can use an explicit text:s element for preserved and repeated spaces.
+    if node.tag==X+'s': return ' '*int(node.get(X+'c','1'))
+    if node.tag==X+'tab': return '\t'
+    if node.tag==X+'line-break': return '\n'
+    return (node.text or '')+''.join(odf_text(c)+(c.tail or '') for c in node)
+
+def read_sheet(file):
+    doc=ET.parse(file)
+    table=doc.find('.//'+T+'table')
+    rows=[]
+    for row in table.findall(T+'table-row'):
+        values=[]
+        for cell in row.findall(T+'table-cell'):
+            assert not cell.get(T+'formula') and not cell.get(T+'number-columns-spanned'),cell.attrib
+            assert not list(cell.iter(X+'a')),cell.attrib
+            if not cell.get(O+'value-type'): continue
+            assert cell.get(O+'value-type')=='string',cell.attrib
+            value='\n'.join(odf_text(p) for p in cell.findall(X+'p'))
+            values.extend([value]*int(cell.get(T+'number-columns-repeated','1')))
+        if values: rows.extend([values]*int(row.get(T+'number-rows-repeated','1')))
+    return rows
+
+def formula_control(file):
+    doc=ET.parse(file)
+    found=[v for v in doc.iter(T+'table-cell') if v.get(T+'formula')]
+    assert len(found)==1 and found[0].get(O+'value')=='2', [x.attrib for x in found]
+
+def check_typed(path):
+    values=[
+        ['00071','=1+1','-25.00','+00.50','11/12/2026','001.00'],
+        ["'abc",'東京 🚀','  a  b  ','< & >','1e03','@X'],
+        ['=SUM(1,2)','@SUM(1,2)','2026-01-01','\u200b=1+1','+42','12345678901234567890'],
+        ['2027/10','001','false','', 'A&B"','e\u0301'],
+        ['<Cell ss:Formula="=12+3">','</Data></Cell><Cell/>',']]>', ' \uFEFF=2','＝3',"'"],
+        ['', '', 'A', 'B', '', ''],
+        ['# heading','[x](file:x)','+0000','-0.00','12:35','  '],
+        ['a','b','C','d','e','last']]
+    raw='\r\n'.join('\t'.join(row) for row in values)
+    xml=cli('Excel',raw,'--xml')
+    workbook=ET.fromstring(xml)
+    data=workbook.findall('.//'+S+'Data')
+    assert len(data)==sum(map(len,values)) and all(e.get(S+'Type')=='String' and not list(e) for e in data)
+    assert not any(k in (S+'Formula',S+'HRef') for e in workbook.iter() for k in e.attrib)
+    (path/'typed.xml').write_bytes(xml)
+    # A separate benign control verifies that the importer actually computes formulas.
+    (path/'xmlcontrol.xml').write_text(
+        '<?xml version="1.0" encoding="UTF-8"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" '
+        'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Control"><Table><Row>'
+        '<Cell ss:Formula="=1+1"><Data ss:Type="Number">0</Data></Cell></Row></Table></Worksheet></Workbook>',
+        encoding='utf-8')
+    import_file(path,'MS Excel 2003 XML','fods','typed.xml','xmlcontrol.xml')
+    formula_control(path/'xmlcontrol.fods')
+    actual=read_sheet(path/'typed.fods')
+    assert actual==values,(len(actual),[(i,a,b) for i,(a,b) in enumerate(zip(values,actual)) if a!=b])
+    print('Calc XML import passed. Positive control calculated 2. Exact 8×6 typed string matrix, zero formulas, zero added apostrophes.')
+
 def check_sheet(path):
     raw='ID\tExpression\tSigned\n00071\t=1+1\t-25.00\n00072\t=SUM(1,2)\t+42'
     cells=cli("Excel",raw)
     (path/'guarded.tsv').write_bytes(cells)
     (path/'control.tsv').write_bytes(b'00071\t=1+1\t-25.00')
     # Token 13 deliberately enables formula interpretation. Control must evaluate.
-    for name in ('control.tsv','guarded.tsv'):
-        import_file(path,'Text - txt - csv (StarCalc):9,34,76,1,,1033,false,true,true,false,false,0,true','fods',name)
-    T='{urn:oasis:names:tc:opendocument:xmlns:table:1.0}'
-    O='{urn:oasis:names:tc:opendocument:xmlns:office:1.0}'
-    def read(name):
-        root=ET.parse(path/(name+'.fods'))
-        return [c for c in root.iter(T+'table-cell') if c.get(O+'value-type')]
-    control=read('control')
-    assert len(control)==3 and control[1].get(T+'formula') and control[1].get(O+'value')=='2', [c.attrib for c in control]
-    checked=read('guarded')
-    assert len(checked)==9
-    assert all(not c.get(T+'formula') and c.get(O+'value-type')=='string' for c in checked), [c.attrib for c in checked]
-    values=[''.join(c.itertext()).strip() for c in checked]
+    import_file(path,'Text - txt - csv (StarCalc):9,34,76,1,,1033,false,true,true,false,false,0,true','fods','control.tsv','guarded.tsv')
+    formula_control(path/'control.fods')
+    checked=read_sheet(path/'guarded.fods')
+    assert len(checked)==3 and all(len(row)==3 for row in checked),checked
+    values=[v for row in checked for v in row]
     original=re.split('[\t\n]',raw)
     assert all(s==v or s=="'"+v for s,v in zip(values,original)),values
-    print('Calc import passed. Unguarded control evaluated to 2, guarded import held nine strings and zero formulas. Visible apostrophes',sum(v.startswith("'") for v in values))
+    print('Calc TSV fallback passed. Unguarded control evaluated to 2, guarded import held nine strings and zero formulas. Visible apostrophes',sum(v.startswith("'") for v in values))
 
 if __name__=='__main__':
     print(subprocess.check_output(['soffice','--version'],text=True).strip())
     with TemporaryDirectory() as tmp:
         directory=Path(tmp)
-        try: check_doc(directory)
-        finally: check_sheet(directory)
+        check_typed(directory)
+        check_sheet(directory)
+        check_doc(directory)

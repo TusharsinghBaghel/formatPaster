@@ -2,12 +2,12 @@ using System.Text;
 namespace PasteLens;
 
 public enum Target { Plain, Word, Excel, WhatsApp, Markdown, Original }
-public record Payload(string Text, string? Html, List<string> Notes);
+public record Payload(string Text, string? Html, List<string> Notes, string? SpreadsheetXml = null);
 public static partial class Writer
 {
     static string Table(Grid g, Target mode)
     {
-        string Value(string x) => mode == Target.Excel ? (g.Markdown ? x.Replace("\\|", "|") : x) : g.Markdown ? Inline(x.Replace("\\|", "|"), mode == Target.WhatsApp ? Target.Plain : mode) : mode == Target.Word ? H(x) : x;
+        string Value(string x) => g.Markdown ? Inline(x.Replace("\\|", "|"), mode == Target.WhatsApp ? Target.Plain : mode) : mode == Target.Word ? H(x) : x;
         if (mode == Target.Word)
         {
             var sb = new StringBuilder("<table border=\"1\" cellspacing=\"0\" cellpadding=\"5\">");
@@ -20,7 +20,6 @@ public static partial class Writer
             }
             return sb.Append("</table>").ToString();
         }
-        if (mode == Target.Excel) return string.Join("\n", g.Rows.Select(row => string.Join("\t", row.Select(x => Spreadsheet.Cell(Value(x))))));
         var rows = g.Rows.Select(row => row.Select(Value).ToArray()).ToArray();
         var body = Columns.Align(rows);
         return mode == Target.WhatsApp ? Fence(body) : body;
@@ -94,12 +93,10 @@ public static partial class Writer
     {
         var notes = new List<string>();
         string clean = Reader.Clean(source, notes);
-        const string excelNote = "Text-only cells. Leading apostrophes may be visible.";
         if (target == Target.Excel && clean.Contains('\t'))
         {
             // TSV wins over heading/list/fence syntax, even for a single row.
-            notes.Add(excelNote);
-            return new(Spreadsheet.Literal(clean), null, notes);
+            return Spreadsheet.Literal(clean, notes);
         }
 
         var doc = Reader.Parse(clean, infer, notes);
@@ -107,21 +104,16 @@ public static partial class Writer
         bool hasGrid = doc.Blocks.Any(b => b is Grid);
         if (target == Target.Excel)
         {
-            notes.Add(excelNote);
             if (!hasGrid || automatic && doc.NeedsReview)
             {
                 if (automatic && !Spreadsheet.NeedsText(clean)) return null;
-                return new(Spreadsheet.Literal(clean), null, notes);
+                return Spreadsheet.Literal(clean, notes);
             }
+            return Spreadsheet.Structured(doc);
         }
         if (automatic && doc.NeedsReview) return null;
         if (target == Target.WhatsApp) notes.Add("Chat formatting depends on client. Wide tables may wrap.");
-        string Text(Block b)
-        {
-            if (target == Target.Excel && b is not Grid)
-                return Spreadsheet.Literal(b is Line l ? l.Source ?? l.Text : ((Code)b).Text);
-            return Format(b, target == Target.Word ? Target.Plain : target);
-        }
+        string Text(Block b) => Format(b, target == Target.Word ? Target.Plain : target);
         string text = string.Join("\n", doc.Blocks.Select(Text)).ReplaceLineEndings("\r\n");
         if (automatic && (string.IsNullOrWhiteSpace(text) || text == clean.ReplaceLineEndings("\r\n") && !(target == Target.Word && hasGrid))) return null;
         var html = target == Target.Word ? Rich(doc.Blocks) : null;

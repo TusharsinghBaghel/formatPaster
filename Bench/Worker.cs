@@ -17,6 +17,8 @@ internal sealed class Worker : IDesktop
         _ = Encoding.Unicode.GetBytes(change.Before.Text + "\0");
         var html = change.After.Html ?? change.Before.GeneratedHtml;
         if (html != null) _ = Encoding.UTF8.GetBytes(Writer.ClipboardHtml(html) + "\0");
+        var xml = change.After.SpreadsheetXml ?? change.Before.GeneratedSpreadsheetXml;
+        if (xml != null) _ = Encoding.UTF8.GetBytes(xml);
         if (change.Deadline?.Expired == true) return new(WriteState.Changed);
         Current = new(Current.Version + 1, 2);
         return new(WriteState.Applied, Current);

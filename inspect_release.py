@@ -24,7 +24,13 @@ checks={
  "ownership check":'GetClipboardOwner' in desktop,
  "no large clipboard expansion in CLI":'ReadToEnd(' not in cli,
  "no Paste Special shortcut collision":'0x4003, 86' not in tray and 'Ctrl+Alt+V' not in tray,
- "Word publishes HTML before text": 'Transfer.Commit(' in desktop and 0<=core.find('Send(Part.Html, false)')<core.find('Send(Part.Text, false)'),
+ "Word and Excel publish rich data before text": 'Transfer.Commit(' in desktop and
+     'Part.Html' in desktop and 'Part.Spreadsheet' in desktop and
+     0<=core.find('Send(Part.Private, false)')<core.find('Send(rich.Value, false)')<core.find('Send(Part.Text, false)'),
+ "spreadsheet registration and rollback": 'RegisterClipboardFormat("XML Spreadsheet")' in desktop and
+     'expected.GeneratedSpreadsheetXml' in desktop and 'change.After.SpreadsheetXml' in desktop,
+ "literal typed XML and no spreadsheet commands": 'Attr("Type", "String")' in core and
+     'xml.WriteString(value)' in core and 'Attr("Formula"' not in core and 'Attr("HRef"' not in core,
  "no eager payload read for rich/unsupported copy":'simpleOnly' in desktop and 'if (simpleOnly' in desktop,
  "single cancel path in modeless preview":'cancel.Click' in view or 'Keys.Escape' in view,
  "bounded work before side effects":'Deadline' in core and 'Deadline' in desktop,

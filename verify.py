@@ -2,9 +2,9 @@
 import subprocess, xml.etree.ElementTree as ET, re
 
 count = 0
-def run(mode, text, expected=0):
+def run(mode, text, expected=0, *args):
     global count
-    p = subprocess.run(['dotnet','Cli/bin/Release/net10.0/Cli.dll',mode],
+    p = subprocess.run(['dotnet','Cli/bin/Release/net10.0/Cli.dll',mode,*args],
                        input=text.encode(),capture_output=True,timeout=15)
     assert p.returncode==expected,(mode,p.stderr)
     count+=1
@@ -67,4 +67,23 @@ assert run("Word","\x1b]0;not text\a",1)==b""
 assert run("Word","\uFFFF",1)==b""
 assert run("word","- item").startswith(b"Version:")
 assert run("Excel","A|B\n---|---\n1|2|3").decode()=="'A|B\r\n'---|---\r\n'1|2|3"
+# Only Excel exposes the typed variant. Both paths use the same converter as the tray.
+S="{urn:schemas-microsoft-com:office:spreadsheet}"
+def typed(source):
+    b=run("Excel",source,0,"--xml")
+    assert b.startswith(b'<?xml version="1.0" encoding="UTF-8"?>') and b'<!DOCTYPE' not in b and b'\x00' not in b
+    xml=ET.fromstring(b)
+    assert xml.tag==S+"Workbook" and not any(k in {S+"Formula",S+"HRef"} for e in xml.iter() for k in e.attrib)
+    assert all(cell.get(S+"StyleID")=="Text" and len(cell)==1 and cell[0].tag==S+"Data" and
+               cell[0].get(S+"Type")=="String" and not len(cell[0]) for cell in xml.iter(S+"Cell"))
+    return [[cell[0].text or "" for cell in row] for row in xml.iter(S+"Row")]
+
+assert typed(sample)==[["Name","ID"],["李","001"],["Zoë","=1"]]
+assert typed("0007\t=1+1\t\t-24.00\r\nＸ\t🚀\tA&B\t2026-12-30")==[["0007","=1+1","","-24.00"],["Ｘ","🚀","A&B","2026-12-30"]]
+assert typed("</Data><Cell ss:Formula='=2'/>")==[["</Data><Cell ss:Formula='=2'/>"]]
+assert typed("=SUM(1,2)")==[["=SUM(1,2)"]]
+assert typed("''\t   \t+0001")==[["''", "   ", "+0001"]]
+assert run("Excel","x"*32767,1,"--xml")==b""
+assert run("Word","x",2,"--xml")==b""
+assert run("Excel","x",2,"--html")==b""
 print(f'{count} CLI processes passed')

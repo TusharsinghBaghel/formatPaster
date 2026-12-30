@@ -37,7 +37,8 @@ foreach (var (name, mode, input, n) in cases)
     int Work()
     {
         var p = Writer.Make(input, mode);
-        return p.Text.Length + (p.Html == null ? 0 : Encoding.UTF8.GetBytes(Writer.ClipboardHtml(p.Html)).Length);
+        return p.Text.Length + (p.SpreadsheetXml == null ? 0 : Encoding.UTF8.GetBytes(p.SpreadsheetXml).Length) +
+                (p.Html == null ? 0 : Encoding.UTF8.GetBytes(Writer.ClipboardHtml(p.Html)).Length);
     }
     for (int i = 0; i < Math.Min(n / 2, 30); i++) witness += Work();
     GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();

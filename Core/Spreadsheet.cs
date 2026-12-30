@@ -1,32 +1,94 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml;
 
 namespace PasteLens;
 
-// Clipboard TSV is intentionally text-only. Never auto-build an Excel formula (including
-// ="001"). Prefix all nonempty fields, not just a list of known formula starters.
+// Both variants are built from the same literal values. Never reinterpret the guarded TSV,
+// infer a numeric type or turn input into a formula (including ="001").
 internal static class Spreadsheet
 {
-    internal static string Cell(string value)
+    const string Ns = "urn:schemas-microsoft-com:office:spreadsheet";
+    static readonly Regex Coercible = new(
+        @"^(?:true|false|[0-9]{1,4}[-/:][0-9]{1,4}([-/:][0-9]{1,4})?([ t][0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)?|[0-9]+([.,][0-9]+)+([eE][+-]?[0-9]+)?%?|[0-9]+(?:[eE][+-]?[0-9]+|%)|[.,][0-9]+%?)$",
+        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    internal static Payload Literal(string clean, List<string> notes) =>
+        Serialize(clean.Split('\n').Select(row => row.Split('\t')), notes);
+
+    internal static Payload Structured(Document document)
     {
-        if (value.Length > 32766) throw new ArgumentException("Choose cells with up to 32,766 characters.");
-        foreach (char ch in value) if (char.IsControl(ch))
-            throw new ArgumentException("Excel cell too long or contains control characters. Use a smaller, plain selection.");
-        return value.Length == 0 ? "" : "'" + value;
+        static IEnumerable<string[]> Rows(List<Block> blocks)
+        {
+            foreach (var block in blocks)
+            {
+                if (block is Grid grid)
+                {
+                    foreach (var row in grid.Rows)
+                        yield return grid.Markdown ? row.Select(v => v.Replace("\\|", "|")).ToArray() : row;
+                }
+                else if (block is Line line) yield return [line.Source ?? line.Text];
+                else foreach (var row in ((Code)block).Text.Split('\n')) yield return [row];
+            }
+        }
+        return Serialize(Rows(document.Blocks), document.Notes);
     }
 
-    internal static string Literal(string source)
+    static Payload Serialize(IEnumerable<string[]> rows, List<string> notes)
     {
-        string[] lines = source.ReplaceLineEndings("\n").Split('\n');
-        int total = 0;
-        for (int row = 0; row < lines.Length; ++row)
+        var text = new StringBuilder();
+        var data = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n");
+        using (var xml = XmlWriter.Create(data, new XmlWriterSettings { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.None }))
         {
-            int width = lines[row].AsSpan().Count('\t') + 1;
-            total += width;
-            if (width > 128 || total > 20000)
-                throw new ArgumentException("Select at most 128 columns and 20,000 cells.");
-            lines[row] = string.Join("\t", lines[row].Split('\t').Select(Cell));
+            void Begin(string name) => xml.WriteStartElement("", name, Ns);
+            void Attr(string name, string value) => xml.WriteAttributeString("ss", name, Ns, value);
+            Begin("Workbook");
+            xml.WriteAttributeString("xmlns", "ss", null, Ns);
+            Begin("Styles");
+            Begin("Style");
+            Attr("ID", "Text");
+            Begin("NumberFormat");
+            Attr("Format", "@");
+            xml.WriteEndElement();
+            xml.WriteEndElement();
+            xml.WriteEndElement();
+            Begin("Worksheet");
+            Attr("Name", "PasteLens");
+            Begin("Table");
+            int total = 0;
+            foreach (var row in rows)
+            {
+                if (total != 0) text.Append("\r\n");
+                total += row.Length;
+                if (row.Length > 128 || total > 20000)
+                    throw new ArgumentException("Select at most 128 columns and 20,000 cells.");
+                Begin("Row");
+                for (int i = 0; i < row.Length; i++)
+                {
+                    string value = row[i];
+                    if (value.Length > 32766) throw new ArgumentException("Choose cells with up to 32,766 characters.");
+                    if (value.Any(char.IsControl)) throw new ArgumentException("Remove control characters inside cells.");
+                    if (i != 0) text.Append('\t');
+                    if (value.Length > 0) text.Append('\'').Append(value);
+                    Begin("Cell");
+                    Attr("StyleID", "Text");
+                    Begin("Data");
+                    Attr("Type", "String");
+                    if (value.Length > 0 && (value[0] == ' ' || value[^1] == ' ' || value.Contains("  ", StringComparison.Ordinal)))
+                        xml.WriteAttributeString("xml", "space", null, "preserve");
+                    xml.WriteString(value);
+                    xml.WriteEndElement();
+                    xml.WriteEndElement();
+                }
+                xml.WriteEndElement();
+            }
+            xml.WriteEndElement();
+            xml.WriteEndElement();
+            xml.WriteEndElement();
         }
-        return string.Join("\r\n", lines);
+        notes.Add("Text cells. The TSV fallback may show apostrophes.");
+        return new(text.ToString(), null, notes, data.ToString());
     }
 
     internal static bool NeedsText(string source)
@@ -43,6 +105,7 @@ internal static class Spreadsheet
             if (value[0] is '=' or '+' or '-' or '@' or '\'' or '＝' or '＋' or '－' or '＠') return true;
             if (value.Length > 1 && value[0] == '0' && char.IsDigit(value[1])) return true;
             if (value.Length >= 16 && value[..16].IndexOfAnyExceptInRange('0', '9') < 0) return true;
+            if (Coercible.IsMatch(value.TrimEnd())) return true;
         }
         return false;
     }
