@@ -52,6 +52,7 @@ public static class Reader
                 start = j + 1;
             }
         }
+        if (codeTicks != 0) return [];
         if (start < s.Length) cells.Add(s[start..].Trim());
         return cells.ToArray();
     }
@@ -173,6 +174,41 @@ public static class Reader
         return cells.Length >= 2 && cells.All(x => Rule.IsMatch(x));
     }
 
+    // A rectangular frame needs the same number of horizontal segments as
+    // data cells. Mixed corner roles can indicate a span or a damaged copy.
+    static int FrameColumns(string line)
+    {
+        var (right, divider) = line[0] switch
+        {
+            '+' => ('+', '+'),
+            '┌' => ('┐', '┬'), '╭' => ('╮', '┬'), '┏' => ('┓', '┳'), '╔' => ('╗', '╦'),
+            '├' => ('┤', '┼'), '┣' => ('┫', '╋'), '╠' => ('╣', '╬'), '╞' => ('╡', '╪'), '╟' => ('╢', '╫'),
+            '└' => ('┘', '┴'), '╰' => ('╯', '┴'), '┗' => ('┛', '┻'), '╚' => ('╝', '╩'),
+            _ => ('\0', '\0')
+        };
+        if (line[^1] != right) return -1;
+        int columns = 1, span = 0;
+        foreach (char c in line.AsSpan(1, line.Length - 2))
+        {
+            if ("-─━═=:".Contains(c)) span++;
+            else if (span > 0 && c == divider) { columns++; span = 0; }
+            else return -1;
+        }
+        return span == 0 ? -1 : columns;
+    }
+
+    static bool LastBorder(string[] lines, int index, char left)
+    {
+        if ("└╚╰┗".Contains(left)) return true;
+        if (index + 1 == lines.Length) return left == '+';
+        string next = lines[index + 1].Trim();
+        if (Border.IsMatch(next)) return true;
+        if (left != '+') return false;
+        // In ASCII a lower border looks like a row separator. Require another
+        // framed row and keep a new Markdown header in the following block.
+        return !next.StartsWith('|') || index + 2 < lines.Length && PipeRule(lines[index + 2].Trim());
+    }
+
     static bool Table(string[] a, ref int i, bool infer, List<Block> blocks, List<string> notes)
     {
         int j = i;
@@ -186,7 +222,7 @@ public static class Reader
         if (top && (spaced || sep == '\t')) return false;
         if (spaced && (!Gaps.IsMatch(first) || Prefix.IsMatch(a[j]))) return false;
         var rows = new List<string[]>();
-        bool header = false, markdown = false, bad = false;
+        bool header = false, markdown = false, bad = false, closed = false;
         int width = 0, cellCount = 0;
         for (; j < a.Length; j++)
         {
@@ -202,14 +238,17 @@ public static class Reader
             }
             if (!spaced && sep != '\t' && t.Length > 0 && "+┌└├╔╚╠╭╰┣┏┗╞╟".Contains(t[0]) && Border.IsMatch(t))
             {
+                bad |= FrameColumns(t) != width;
+                if (top) bad |= (opening[0] == '+') != (t[0] == '+');
+                if (LastBorder(a, j, t[0])) { closed = true; j++; break; }
                 if (rows.Count == 1) header = true;
-                if ("└╚╰┗".Contains(t[0]) || j + 1 < a.Length && Border.IsMatch(a[j + 1].Trim())) { j++; break; }
                 continue;
             }
             if (spaced && (!Gaps.IsMatch(t) || Prefix.IsMatch(a[j])) || !spaced && !a[j].Contains(sep)) break;
             if (sep != '\t' && a[j].Contains('\t')) { bad = true; }
             if (spaced && !infer && rows.Count == 1 && !header && t.Length > 0 && t[0] is not ('-' or ':' or '=' or '─' or '━' or '═')) return false;
             var row = spaced ? Gaps.Split(t) : sep == '\t' ? a[j].Split(sep) : Pipes(t, sep);
+            if (top && (!t.StartsWith(sep) || !t.EndsWith(sep))) bad = true;
             if (width == 0) width = row.Length;
             if (width < 2 || width > 128 || row.Length != width) bad = true;
             if (sep != '\t' && rows.Count == 1 && !header)
@@ -220,12 +259,13 @@ public static class Reader
                     header = true; markdown = sep == '|'; continue;
                 }
                 if (spaced && !infer) return false;
-                if (rules != 0 && row.Any(x => x.Contains("---"))) bad = true;
+                if (rules != 0 && row.Any(x => x.Length >= 2 && Rule.IsMatch(x))) bad = true;
             }
             cellCount += row.Length;
             if (cellCount > 20000) throw new ArgumentException("Select at most 20,000 cells.");
             rows.Add(row);
         }
+        if (top && (!closed || FrameColumns(opening) != width)) bad = true;
         bool guessed = !top && sep != '\t' && !header;
         if (rows.Count < 2) return false;
         if (guessed && (!infer || spaced && rows.Count < 3 || sep == '|' && !first.StartsWith('|') && rows.Count < 3))
@@ -240,7 +280,7 @@ public static class Reader
         }
         if (bad)
         {
-            notes.Add("Uneven columns kept as text.");
+            notes.Add("Irregular table kept as text.");
             blocks.Add(new Code(string.Join("\n", a[i..j]))); i = j; return true;
         }
         if (guessed) notes.Add("Inferred columns. Check boundaries or turn off inference.");

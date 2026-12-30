@@ -8,6 +8,7 @@ var suites = new Dictionary<string, Func<int>>
     ["--spreadsheet"] = SpreadsheetChecks.Run,
     ["--typed"] = TypedChecks.Run,
     ["--payload"] = PayloadChecks.Run,
+    ["--frames"] = FrameChecks.Run,
     ["--structure"] = StructureChecks.Run,
     ["--terminal"] = TerminalChecks.Run,
     ["--boundaries"] = BoundaryChecks.Run
