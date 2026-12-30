@@ -110,7 +110,31 @@ internal sealed class Desktop(nint owner) : IDesktop
         finally { GlobalUnlock(h); }
     }
 
-    public Clip? Read(bool simpleOnly = false, Stamp? expected = null)
+    public Clip? Read(bool simpleOnly = false, Stamp? expected = null) =>
+        ReadCore(simpleOnly, expected, false);
+
+    // Only the explicit preview can request a rich source. It holds the same
+    // clipboard lock and checks the same receipt around both representations.
+    internal Clip? ReadPreview(Stamp expected) => ReadCore(false, expected, true);
+
+    static byte[]? ReadHtml(uint format)
+    {
+        var handle = GetClipboardData(format);
+        if (handle == 0) return null;
+        nuint size = GlobalSize(handle);
+        if (size == 0 || size > MarkdownSource.MaxHtmlBytes) return null;
+        var pointer = GlobalLock(handle);
+        if (pointer == 0) return null;
+        try
+        {
+            var bytes = new byte[(int)size];
+            Marshal.Copy(pointer, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally { GlobalUnlock(handle); }
+    }
+
+    Clip? ReadCore(bool simpleOnly, Stamp? expected, bool readRich)
     {
         // Opening with NULL is read-only here. No format is requested until the metadata check.
         if (!OpenClipboard(0)) return null;
@@ -127,8 +151,10 @@ internal sealed class Desktop(nint owner) : IDesktop
             if (simpleOnly && !simple) return null;
             var value = Unicode(simpleOnly ? 12000 : 200000);
             if (value == null || stamp != Current) return null;
+            var incoming = readRich && ids.Contains(html) ? ReadHtml(html) : null;
+            if (stamp != Current) return null;
             return new(stamp, value, simple, "Unicode" + (ids.Contains(html) ? " + HTML" : "") +
-                (ids.Contains(rtf) ? " + RTF" : "") + (ids.Contains(spreadsheet) ? " + XML Spreadsheet" : "") + (simple ? "" : " • multiple formats"));
+                (ids.Contains(rtf) ? " + RTF" : "") + (ids.Contains(spreadsheet) ? " + XML Spreadsheet" : "") + (simple ? "" : " • multiple formats"), IncomingHtml: incoming);
         }
         finally { CloseClipboard(); }
     }

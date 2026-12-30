@@ -6,7 +6,7 @@ public readonly record struct Stamp(uint Version, nint Owner)
     public bool Valid => Version != 0;
 }
 
-public sealed record Clip(Stamp Stamp, string Text, bool Simple, string Formats, string? GeneratedHtml = null, string? GeneratedSpreadsheetXml = null);
+public sealed record Clip(Stamp Stamp, string Text, bool Simple, string Formats, string? GeneratedHtml = null, string? GeneratedSpreadsheetXml = null, byte[]? IncomingHtml = null);
 public readonly record struct Deadline(Func<long> Clock, long Until)
 {
     public int Remaining => (int)Math.Clamp(Until - Clock(), 0, int.MaxValue);
@@ -30,20 +30,34 @@ public interface IDesktop
 
 public enum Warning { None, RestoreExpired, WriteFailed, Recovered }
 
+public enum ReadExit { NoResult, Returned, Busy, Timeout }
+
 // An abandoned job may finish reading or converting, but it never receives a write method.
 public sealed class ReadBudget
 {
     int occupied;
+    public bool IsBusy => Volatile.Read(ref occupied) != 0;
+    // The single calling thread can inspect this result immediately. Late worker
+    // completion never updates it. No input, destination or timing history is kept.
+    public ReadExit LastExit { get; private set; }
     public T? Run<T>(Func<T?> job, Deadline limit) where T : class
     {
-        if (limit.Expired || Interlocked.CompareExchange(ref occupied, 1, 0) != 0) return null;
+        LastExit = ReadExit.Timeout;
+        if (limit.Expired) return null;
+        if (Interlocked.CompareExchange(ref occupied, 1, 0) != 0)
+        {
+            LastExit = ReadExit.Busy;
+            return null;
+        }
         var task = Task.Run(() =>
         {
             try { return limit.Expired ? null : job(); }
             catch (Exception) { return null; }
             finally { Volatile.Write(ref occupied, 0); }
         });
-        return task.Wait(limit.Remaining) && !limit.Expired ? task.Result : null;
+        if (!task.Wait(limit.Remaining) || limit.Expired) return null;
+        LastExit = task.Result == null ? ReadExit.NoResult : ReadExit.Returned;
+        return task.Result;
     }
 }
 
@@ -57,7 +71,8 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
     // add a second apostrophe. A new user copy always gets a new stamp.
     Stamp? abandoned;
     bool processing;
-    const int RestoreAfter = 1350, RetryWindow = 10000, MaxPrepareMs = 35;
+    const int RestoreAfter = 1350, RetryWindow = 10000;
+    public const int MaxPrepareMs = 35;
     public static Target? Detect(string? name) => name?.ToLowerInvariant() switch
     {
         "winword" => Target.Word,

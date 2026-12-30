@@ -1,5 +1,12 @@
 # PasteLens release notes
 
+## RC4
+
+- Convert supported browser and Office CF_HTML to Markdown in preview. Keep plain Unicode available in Original. Unsupported rich selections use a labeled code block instead of silently dropping structure.
+- Convert standalone terminal tables and TSV to Markdown. Preserve Windows paths, backticks and dashes in framed tables. Keep possible wraps as literal text when row boundaries are unclear.
+- Decode clearly quoted rectangular TSV into literal spreadsheet cells, including embedded line breaks and tabs. The Unicode fallback continues to guard every nonempty field and shows those delimiters as escapes.
+- Add a default synthetic Windows diagnostic with no clipboard access. Require the optional clipboard test to hold a synthetic stamp before every read. Classify cutoff and busy-worker bypasses in the benchmark.
+
 ## RC3
 
 ### Spreadsheet fidelity

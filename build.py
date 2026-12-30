@@ -101,7 +101,7 @@ def main():
             shutil.copyfile(ROOT/f,dest)
         binary=build(source,work,args.with_libreoffice)
         # Assemble only after all tests and both target builds have succeeded.
-        a,b=work/'PasteLens-rc3-win-x64.zip',work/'PasteLens-rc3-source.zip'
+        a,b=work/'PasteLens-rc4-win-x64.zip',work/'PasteLens-rc4-source.zip'
         archive(a,binary)
         archive(b,[(source/f,f.as_posix()) for f in files])
         for path in (a,b):

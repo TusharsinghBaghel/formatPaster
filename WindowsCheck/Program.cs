@@ -19,7 +19,12 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length != 1 || args[0] is not ("--ui" or "--clipboard"))
+        if (args is ["--help"])
+        {
+            Console.WriteLine("PasteLens.Checks.exe runs synthetic preview and conversion checks. Use --clipboard only for an empty disposable Windows clipboard.");
+            return 0;
+        }
+        if (args.Length > 1 || args.Length == 1 && args[0] is not ("--ui" or "--clipboard"))
         {
             Console.WriteLine("Run --ui for a synthetic preview, or --clipboard for a native test on an empty disposable clipboard.");
             return 2;
@@ -29,7 +34,11 @@ internal static class Program
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            if (args[0] == "--ui") Ui();
+            if (args.Length == 0 || args[0] == "--ui")
+            {
+                PortableSmoke.Run(Require);
+                Ui();
+            }
             else
             {
                 using var owner = new Control { Visible = false };
@@ -111,7 +120,7 @@ internal static class Program
         combo.SelectedIndex = (int)Target.WhatsApp;
         Require(body.Text.StartsWith("*東京 🚀*") && body.Text.Contains("```"), "chat markers");
         combo.SelectedIndex = (int)Target.Markdown;
-        Require(body.Text == Source && !infer.Visible && !html.Visible, "optional Markdown pass-through");
+        Require(body.Text == Source && !html.Visible, "existing Markdown preserved");
         combo.SelectedIndex = (int)Target.Original;
         Require(body.Text == Source, "original text");
         panel.Size = panel.MinimumSize;
@@ -121,6 +130,16 @@ internal static class Program
         cancel.PerformClick();
         Application.DoEvents();
         Require(!panel.Visible && panel.Staged == null && desktop.Writes == 0, "modeless cancellation without write");
+
+        byte[] richBytes = Encoding.UTF8.GetBytes(Writer.ClipboardHtml("<h1>Rich 東京</h1><ul><li>First</li></ul>"));
+        using var richPanel = new Preview(desktop, new(desktop.Current, "Unicode only", false, "Synthetic", IncomingHtml: richBytes),
+            Target.Markdown, point);
+        richPanel.Show();
+        Application.DoEvents();
+        Require(All(richPanel).OfType<TextBox>().Single().Text == "# Rich 東京\r\n\r\n- First" && desktop.Writes == 0,
+            "Markdown preview uses the selected synthetic HTML");
+        richPanel.CancelButton!.PerformClick();
+        Application.DoEvents();
 
         const string guarded = "'001\t'=1+1";
         using var seen = new Preview(desktop, new(desktop.Current, guarded, false, "Synthetic"), Target.Excel, point,
@@ -157,7 +176,7 @@ internal static class Program
             Console.WriteLine("SKIP Clipboard busy or nonempty. Use an isolated Windows session with a blank clipboard.");
             return false;
         }
-        var clip = desktop.Read(true);
+        var clip = desktop.Read(true, lab.Last);
         Require(clip != null && clip.Simple && clip.Text == Source && clip.Stamp.Owner == owner, "read controlled Unicode");
         var rich = Writer.Make(Source, Target.Word);
         var mismatched = new Focus((nint)(-1), 1, "Synthetic");
@@ -167,29 +186,33 @@ internal static class Program
             desktop.Current == clip.Stamp, "last-moment pause veto");
         Require(desktop.Replace(new(clip, rich, Deadline: new Deadline(() => 42, 41))).State == WriteState.Changed &&
             desktop.Current == clip.Stamp, "expired requests keep source");
-        Require(lab.LockProbe(() => desktop.Read() == null &&
+        Require(lab.LockProbe(() => desktop.Read(expected: lab.Last) == null &&
             desktop.Replace(new(clip, rich)).State == WriteState.Unavailable), "contended clipboard is untouched");
         var applied = desktop.Replace(new(clip, rich));
         Require(lab.Track(applied), "Word transfer owned after close");
-        Require(desktop.Read(true) == null, "rich source bypassed by seamless reader");
+        Require(desktop.Read(true, lab.Last) == null, "rich source bypassed by seamless reader");
         Require(lab.VerifyFormats("HTML Format", Writer.ClipboardHtml(rich.Html!) + "\0"), "exact CF_HTML bytes, order and private marker");
-        var staged = desktop.Read();
+        var richSource = desktop.ReadPreview(lab.Last);
+        Require(richSource?.IncomingHtml != null && PreviewContext.Render(richSource, Target.Markdown, false, null)?.Text.StartsWith("# 東京") == true,
+            "explicit preview converts owned CF_HTML to Markdown");
+        Require(desktop.ReadPreview(clip.Stamp) == null, "rich read refuses a stale receipt");
+        var staged = desktop.Read(expected: lab.Last);
         Require(staged != null && staged.Text == rich.Text, "Unicode fallback matches");
         var recovered = desktop.Replace(new(staged! with { GeneratedHtml = rich.Html }, new(Source, null, [])));
-        Require(lab.Track(recovered) && desktop.Read(true)?.Text == Source, "conditional restoration");
-        var original = desktop.Read(true)!;
+        Require(lab.Track(recovered) && desktop.Read(true, lab.Last)?.Text == Source, "conditional restoration");
+        var original = desktop.Read(true, lab.Last)!;
         var cells = Writer.Make("0001\t-2.50\t=1+1\t東京 👩🏽‍💻\tA&B", Target.Excel);
         Require(desktop.Replace(new(original, cells with { Html = rich.Html })).State == WriteState.Unavailable &&
             desktop.Current == original.Stamp, "conflicting rich formats refused before clearing");
         Require(lab.Track(desktop.Replace(new(original, cells))), "guarded TSV transfer");
-        Require(desktop.Read(true) == null, "typed clipboard bypassed by automatic reader");
+        Require(desktop.Read(true, lab.Last) == null, "typed clipboard bypassed by automatic reader");
         Require(lab.VerifyFormats("XML Spreadsheet", cells.SpreadsheetXml!), "exact UTF-8 spreadsheet data, order and marker");
-        var sheet = desktop.Read();
+        var sheet = desktop.Read(expected: lab.Last);
         Require(sheet?.Formats.Contains("XML Spreadsheet") == true &&
             sheet.Text == "'0001\t'-2.50\t'=1+1\t'東京 👩🏽‍💻\t'A&B", "guarded Unicode fallback with literal formula text");
         Require(desktop.Replace(new(original, rich)).State == WriteState.Changed, "newer data preserved");
         var restored = desktop.Replace(new(sheet! with { GeneratedSpreadsheetXml = cells.SpreadsheetXml }, new(Source, null, [])));
-        Require(lab.Track(restored) && desktop.Read(true)?.Text == Source, "spreadsheet restored to source");
+        Require(lab.Track(restored) && desktop.Read(true, lab.Last)?.Text == Source, "spreadsheet restored to source");
         Require(lab.Clean(), "only test-owned data cleared");
         return true;
     }
@@ -214,6 +237,7 @@ internal sealed class EmptyClipboardLab(Desktop desktop, nint owner) : IDisposab
     [DllImport(K)] static extern nuint GlobalSize(nint handle);
     readonly uint marker = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
     Stamp last;
+    public Stamp Last => last;
     static bool Put(uint id, byte[] bytes)
     {
         nint h = GlobalAlloc(0x42, (nuint)bytes.Length);

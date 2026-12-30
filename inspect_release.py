@@ -8,10 +8,16 @@ desktop=(desk/'Desktop.cs').read_text(encoding="utf-8")
 view=(desk/'Preview.cs').read_text(encoding="utf-8")
 cli=Path("Cli/Program.cs").read_text(encoding="utf-8")
 core='\n'.join(f.read_text(encoding="utf-8") for f in sorted(Path("Core").glob('*.cs')))
+native=Path("WindowsCheck/Program.cs").read_text(encoding="utf-8")
 checks={
+ "rich source read limited to explicit preview": "ReadPreview(Stamp expected) => ReadCore(false, expected, true)" in desktop and
+     "ReadCore(simpleOnly, expected, false)" in desktop and "ReadHtml(html)" in desktop and tray.count("ReadPreview(")==1,
+ "synthetic diagnostic reads require an owned receipt": "desktop.Read()" not in native and "desktop.Read(true)" not in native and
+     "desktop.ReadPreview(lab.Last)" in native,
+ "tray and core never log clipboard data": not re.search(r"\b(Console|Trace|Debug)\s*\.", sources+core),
  "tray preview waits for menu dismissal": "QueuePreview();" in tray and "BeginInvoke(ShowPreview)" in tray,
  "stale preview dropped before show": "initial.Matches(desktop, Desktop.GetForegroundWindow(), clip.Stamp)" in tray.split("new Preview(")[1].split("panel.Show()")[0] and "panel.Dispose()" in tray,
- "preview rechecks focus, stamp and restoration receipt": tray.count("initial.Matches(") >= 3 and "ForPreview(requested)" in tray and "Read(expected: requested)" in tray,
+ "preview rechecks focus, stamp and restoration receipt": tray.count("initial.Matches(") >= 3 and "ForPreview(requested)" in tray and "ReadPreview(requested)" in tray,
  "preview close cannot resume a newer panel": "ReferenceEquals(preview, panel)" in tray,
  "stale preview content removed on activation": "Activated +=" in view and "SourceStamp" in view and "body.Clear()" in view,
  "whole graphemes in preview": "PreviewContext.VisibleText" in view and "GetNextTextElementLength" in core,
@@ -19,7 +25,7 @@ checks={
  "focus control belongs to foreground app": "GetWindowThreadProcessId(info.Focus" in desktop and "focusedPid != pid" in desktop,
  "distinct tray mark": "ExtractAssociatedIcon" in tray and "ApplicationIcon" in (desk/"Desk.csproj").read_text(encoding="utf-8"),
  "accessible preview status": "LiveSetting" in view and "AccessibleDescription" in view,
- "versioned release": "1.0.0-rc.3" in Path("Directory.Build.props").read_text(encoding="utf-8"),
+ "versioned release": "1.0.0-rc.4" in Path("Directory.Build.props").read_text(encoding="utf-8"),
  "activate only on preview request": "initial.Matches(desktop, Desktop.GetForegroundWindow()," in tray and "SetForegroundWindow" not in tray,
  "no input injection API or shell execution":not re.search(r'\b(SendInput|keybd_event|SendKeys|PostMessage|ShellExecute|Process\.Start|WM_PASTE)\b',sources+core),
  "no network or persistent clipboard write APIs":not re.search(r'\b(HttpClient|WebClient|Socket|WebRequest|FileStream|File|Directory|Registry|Clipboard\.Set)\b',sources+core),

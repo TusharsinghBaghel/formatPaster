@@ -48,7 +48,7 @@ public static partial class Writer
         return ticks != 0 ? Raw(s) : output.Append(Decorate(s[start..], mode)).ToString();
     }
 
-    static bool LinkAllowed(string url)
+    internal static bool LinkAllowed(string url)
     {
         // Preserve dubious or unusually long destinations as visible text.
         if (url.Length > 2048 || url.AsSpan().IndexOfAny("<>\"\\") >= 0 ||

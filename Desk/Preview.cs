@@ -25,7 +25,7 @@ sealed class Preview : Form
         panel.RowStyles.Add(new(SizeType.AutoSize));
         panel.RowStyles.Add(new(SizeType.AutoSize));
         var chooser = new ComboBox { TabIndex = 0, Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Destination" };
-        chooser.Items.AddRange(["Plain text  /  Notepad", "Word  /  editable HTML", "Excel  /  typed cells + guarded TSV", "WhatsApp  /  draft text", "Markdown  /  compatible Notepad", "Original text"]);
+        chooser.Items.AddRange(["Plain text  /  Notepad", "Word  /  editable HTML", "Excel  /  typed cells + guarded TSV", "WhatsApp  /  draft text", "Markdown  /  convert selection", "Original text"]);
         chooser.SelectedIndex = (int)target;
         var options = new FlowLayoutPanel { TabIndex = 1, Dock = DockStyle.Top, AutoSize = true };
         var infer = new CheckBox { TabIndex = 0, Text = "&Infer loose columns", Checked = true, AutoSize = true };
@@ -63,7 +63,8 @@ sealed class Preview : Form
             if (expired || chooser.SelectedIndex < 0) return;
             var mode = (Target)chooser.SelectedIndex;
             source.Visible = source.Enabled = mode == Target.Word;
-            infer.Enabled = mode is not (Target.Markdown or Target.Original) && !(mode == Target.Excel && hasTabs);
+            infer.Enabled = mode != Target.Original && !(mode == Target.Excel && hasTabs) &&
+                !(mode == Target.Markdown && (hasTabs || clip.IncomingHtml != null));
             options.Visible = source.Enabled || infer.Enabled;
             try
             {
@@ -78,13 +79,16 @@ sealed class Preview : Form
                     body.Text = PreviewContext.VisibleText(clip.Text);
                     body.AccessibleName = "Current clipboard text";
                     copy.Enabled = false;
-                    status.Text = "Already formatted for this profile. Press Esc, then Ctrl+V. Copy the source again to revise it.";
+                    status.Text = previous == new StagedFormat(clip.Stamp, mode)
+                        ? "Already formatted for this profile. Press Esc, then Ctrl+V. Copy the source again to revise it."
+                        : "No usable text for this profile. Choose another destination or press Esc.";
                     return;
                 }
                 string result = source.Checked && source.Enabled ? output.Html! : output.Text;
                 body.AccessibleName = mode switch
                 {
                     Target.Excel => "Guarded tab-separated fallback",
+                    Target.Markdown => "Markdown source",
                     Target.Word when source.Checked => "Generated Word HTML",
                     _ => "Output text preview"
                 };

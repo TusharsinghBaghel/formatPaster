@@ -1,11 +1,13 @@
 """Black-box checks. Run from project root after dotnet build Cli -c Release."""
 import subprocess, xml.etree.ElementTree as ET, re
+import shutil
 
 count = 0
 def run(mode, text, expected=0, *args):
     global count
+    data = text.encode() if isinstance(text, str) else text
     p = subprocess.run(['dotnet','Cli/bin/Release/net10.0/Cli.dll',mode,*args],
-                       input=text.encode(),capture_output=True,timeout=15)
+                       input=data,capture_output=True,timeout=15)
     assert p.returncode==expected,(mode,p.stderr)
     count+=1
     return p.stdout
@@ -103,4 +105,57 @@ for breaks in ["\n","\r","\r\n"]:
     a,z,x,y=map(int,re.findall(rb'(?m)^\w+:(\d{10})\r',raw)[:4])
     assert a<x<y<z==len(raw) and raw[x:y].decode().endswith("<pre>a &amp; &lt;b&gt;\r\nb</pre>")
     assert ET.fromstring(b'<doc>'+raw[x:y]+b'</doc>').find("h1").text=="नमस्ते 東京 👩🏽‍💻"
+
+def clipboard_html(fragment):
+    """Independent CF_HTML fixture with browser-style offsets and a multibyte prefix."""
+    template = "Version:0.9\r\nStartHTML:{:08d}\r\nEndHTML:{:08d}\r\nStartFragment:{:08d}\r\nEndFragment:{:08d}\r\nSourceURL:https://example.invalid/private\r\n"
+    start = b'<html><head><title>' + "東京".encode() + b'</title></head><body><!--StartFragment-->'
+    end = b'<!--EndFragment--></body></html>'
+    body = fragment.encode()
+    a = len(template.format(0, 0, 0, 0).encode())
+    left = a + len(start)
+    right = left + len(body)
+    return template.format(a, right + len(end), left, right).encode() + start + body + end + b'\0'
+
+def markdown_html(html, expected=0):
+    return run("Markdown", clipboard_html(html), expected, "--cf-html").decode()
+
+browser = ('<h2>Shipping 東京 👩🏽‍💻</h2><p># literal <b>bold</b> <i>em</i> and *stars*. '
+           '<a href="https://example.invalid/a(b)?x=1&amp;y=2">Guide [US]</a></p>'
+           '<ul><li>Parent<ol start="3"><li><code>a' + chr(96) + 'b</code></li></ol></li></ul>'
+           '<pre><code>&lt;a&gt;\n# literal</code></pre>'
+           '<table><thead><tr><th>ID</th><th>Note</th></tr></thead><tbody>'
+           '<tr><td>0007</td><td>A | B<br>next</td></tr></tbody></table>')
+converted = markdown_html(browser)
+assert converted.startswith('## Shipping 東京 👩🏽‍💻') and 'SourceURL:' not in converted and '/private' not in converted
+assert r'\# literal **bold** *em* and \*stars\*' in converted
+assert r'| 0007 | A \| B<br>next |' in converted
+assert markdown_html('<p class=MsoNormal>Office <span style="font-weight:700">text</span><o:p>&nbsp;</o:p></p>')=='Office **text**'
+for invalid in ['<table><tr><td rowspan=2>x</td></tr></table>','<p>broken','<p><img src="https://example.invalid/x"></p>',
+                '<style>p{display:none}</style><p>private</p>', '<p><a href="javascript:alert(0)">sample</a>']:
+    assert markdown_html(invalid,1)==''
+assert markdown_html('<p><a href="javascript:alert(0)">sample</a></p>')=='sample ('+chr(96)+'javascript:alert(0)'+chr(96)+')'
+assert run('Markdown',b'Version:0.9\r\nmalformed',1,'--cf-html')==b''
+assert run('Markdown','a\tb\n0007\t"line\n=1+2"').decode().endswith('| 0007 | line<br>=1+2 |')
+assert run('Markdown','┌──┬──┐\n│id│x │\n├──┼──┤\n│01│值│\n└──┴──┘').decode().endswith('| 01 | 值 |')
+assert typed('a\tb\n0007\t"line\n=1+2"')==[['a','b'],['0007','line\n=1+2']]
+assert run('Excel','a\tb\n0007\t"line\t=1+2"').decode().endswith("'0007\t'line\\t=1+2")
+assert run('Plain',b'\xf0\x28\x8c\x28',1)==b''
+if shutil.which('pandoc'):
+    out = subprocess.run(['pandoc','-f','gfm','-t','html'],input=converted.encode(),capture_output=True,check=True,timeout=15)
+    # Pandoc's GFM output uses HTML5's unclosed void tags. Make them XML-readable.
+    tree = ET.fromstring(b'<doc>'+out.stdout.replace(b'<br>',b'<br/>')+b'</doc>')
+    assert tree.find('h2').text=='Shipping 東京 👩🏽‍💻'
+    paragraph=tree.find('p')
+    assert '# literal bold em and *stars*.' in ''.join(paragraph.itertext())
+    link=paragraph.find('a')
+    assert link.text=='Guide [US]' and link.get('href')=='https://example.invalid/a(b)?x=1&y=2'
+    ordered=tree.find('ul/li/ol')
+    assert ordered.get('start')=='3' and ordered.find('li//code').text=='a'+chr(96)+'b'
+    assert tree.find('pre/code').text.startswith('<a>\n# literal')
+    cells=tree.findall('table/tbody/tr/td')
+    assert len(cells)==2 and cells[0].text=='0007' and cells[1].text=='A | B' and cells[1].find('br').tail=='next'
+    print('Pandoc GFM readback passed. Heading, literal markers, link, nested list, code and native table cells.')
+else:
+    print('Pandoc GFM readback skipped because pandoc is unavailable.')
 print(f'{count} CLI processes passed')

@@ -27,7 +27,27 @@ internal sealed class Worker : IDesktop
     public static void Measure(IEnumerable<(string Name, Target Mode, string Input, int Samples)> cases)
     {
         var stub = new Worker();
-        var session = new Session(stub, () => Environment.TickCount64, new ReadBudget()) { Enabled = true };
+        var budget = new ReadBudget();
+        int caller = Environment.CurrentManagedThreadId;
+        long? started = null;
+        bool cutoff = false;
+        long Clock()
+        {
+            long tick = Environment.TickCount64;
+            if (Environment.CurrentManagedThreadId == caller)
+            {
+                started ??= tick;
+                cutoff |= tick - started.Value >= Session.MaxPrepareMs;
+            }
+            return tick;
+        }
+        void WaitForIdle()
+        {
+            if (!SpinWait.SpinUntil(() => !budget.IsBusy, TimeSpan.FromSeconds(5)))
+                throw new InvalidOperationException("Worker did not settle between samples");
+        }
+        var session = new Session(stub, Clock, budget) { Enabled = true };
+        int deadlines = 0, busy = 0, unexplained = 0;
         Console.WriteLine();
         Console.WriteLine("Simulated paste dispatch including timed worker, format conversion and byte buffers. Restore runs between samples.");
         Console.WriteLine();
@@ -37,20 +57,34 @@ internal sealed class Worker : IDesktop
         {
             stub.Process = mode == Target.Word ? "winword" : mode.ToString();
             stub.Source = input;
-            for (int i = 0; i < 20; i++) { session.Prepare(); session.Tick(true); }
+            for (int i = 0; i < 20; i++) { session.Prepare(); session.Tick(true); WaitForIdle(); }
             int prepared = 0;
             var samples = new double[n];
             for (int i = 0; i < n; i++)
             {
+                var before = stub.Current;
+                started = null;
+                cutoff = false;
                 long start = Stopwatch.GetTimestamp();
                 bool ok = session.Prepare();
                 samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 if (ok) prepared++;
+                else
+                {
+                    if (session.Busy || before != stub.Current) throw new InvalidOperationException("Bypass changed the clipboard");
+                    if (cutoff || budget.LastExit == ReadExit.Timeout) deadlines++;
+                    else if (budget.LastExit == ReadExit.Busy) busy++;
+                    else unexplained++;
+                }
                 session.Tick(true);
                 if (session.Busy) throw new InvalidOperationException("Pending lease");
+                WaitForIdle();
             }
             Array.Sort(samples);
             Console.WriteLine($"| {name} | {mode} | {input.Length} | {n} | {prepared} | {samples[n / 2]:F3} | {samples[(int)Math.Ceiling(n * 0.95) - 1]:F3} | {samples[^1]:F3} |");
         }
+        Console.WriteLine();
+        Console.WriteLine($"Bypasses with unchanged synthetic clipboard. Deadline {deadlines}, worker busy {busy}, unexplained {unexplained}.");
+        if (unexplained != 0) throw new InvalidOperationException("Unexpected conversion or dispatch failure");
     }
 }

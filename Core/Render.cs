@@ -81,7 +81,8 @@ public static partial class Writer
     }
     public static Payload Make(string s, Target target, bool infer = true)
     {
-        if (target is Target.Original or Target.Markdown)
+        if (target == Target.Markdown) return MarkdownSource.FromText(s, infer);
+        if (target == Target.Original)
         {
             Reader.Validate(s);
             return new(s, null, []);

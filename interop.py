@@ -9,7 +9,7 @@ def cli(mode, source, *args):
 def import_file(path, options, target, *files):
     args=['soffice','-env:UserInstallation='+(path/'profile').as_uri(),'--headless','--norestore','--nodefault','--nofirststartwizard',
           '--infilter='+options,'--convert-to',target,'--outdir',str(path),*[str(path/f) for f in files]]
-    result=subprocess.run(args,check=True,capture_output=True,timeout=180,text=True)
+    result=subprocess.run(args,check=True,capture_output=True,timeout=420,text=True)
     if result.stderr: print(result.stderr.strip())
 
 def check_doc(path):
@@ -108,7 +108,20 @@ def check_typed(path):
         'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Control"><Table><Row>'
         '<Cell ss:Formula="=1+1"><Data ss:Type="Number">0</Data></Cell></Row></Table></Worksheet></Workbook>',
         encoding='utf-8')
-    import_file(path,'MS Excel 2003 XML','fods','typed.xml','xmlcontrol.xml')
+    quoted = [
+        ['ID','Note','Date'],
+        ['0007','Tokyo 東京\n=1+1\t@text','2026-12-30'],
+        ['0008','say "yes"\nlast','-2.00'],
+        ['0009','\t','003.0'],
+        ['0010','\n','1E-9']]
+    def encode(value):
+        return '"'+value.replace('"','""')+'"' if any(c in value for c in '\t\n"') else value
+    typed_source='\r\n'.join('\t'.join(map(encode,row)) for row in quoted)
+    (path/'quoted.xml').write_bytes(cli('Excel',typed_source,'--xml'))
+    import_file(path,'MS Excel 2003 XML','fods','typed.xml','quoted.xml','xmlcontrol.xml')
+    extra=read_sheet(path/'quoted.fods')
+    assert extra==quoted,extra
+    print('Calc multiline XML import passed. Exact 5×3 literal cells with embedded line breaks, tabs, quotes and zero formulas.')
     formula_control(path/'xmlcontrol.fods')
     actual=read_sheet(path/'typed.fods')
     assert actual==values,(len(actual),[(i,a,b) for i,(a,b) in enumerate(zip(values,actual)) if a!=b])

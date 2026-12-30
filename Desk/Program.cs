@@ -121,7 +121,7 @@ internal sealed class Tray : Control
                 return;
             }
             if (closing || !initial.Matches(desktop, Desktop.GetForegroundWindow(), requested)) return;
-            var clip = await Task.Run(() => desktop.Read(expected: requested)).WaitAsync(TimeSpan.FromSeconds(2));
+            var clip = await Task.Run(() => desktop.ReadPreview(requested)).WaitAsync(TimeSpan.FromSeconds(2));
             if (closing || !initial.Matches(desktop, Desktop.GetForegroundWindow(), requested)) return;
             if (clip == null || clip.Text.Length == 0)
             {

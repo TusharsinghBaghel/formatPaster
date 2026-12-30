@@ -123,7 +123,7 @@ internal static class Transactions
         var cold = new ReadBudget();
         var late = cold.Run(() => { Interlocked.Increment(ref lateReads); return new object(); },
             new Deadline(() => Interlocked.Increment(ref clockCalls) == 1 ? 0 : 100, 35));
-        Require(late == null, "expired job rejected");
+        Require(late == null && cold.LastExit == ReadExit.Timeout, "expired job rejected");
         Require(SpinWait.SpinUntil(() => cold.Run(() => new object(), new Deadline(() => 0, 100)) != null, 5000)
             && lateReads == 0, "expired job never accesses the clipboard");
 
@@ -136,13 +136,16 @@ internal static class Transactions
         var slow = new Fake { OnRead = _ => { reached.Set(); release.Wait(TimeSpan.FromSeconds(10)); finished.Set(); } };
         var perf = new ReadBudget();
         var timed = new Session(slow, () => slow.Time, perf) { Enabled = true };
-        Require(!timed.Prepare(), "slow native reader bypass");
+        Require(!timed.Prepare() && perf.LastExit == ReadExit.Timeout, "slow native reader bypass");
         Require(reached.Wait(TimeSpan.FromSeconds(5)), "slow reader started");
-        Require(!timed.Prepare() && slow.Reads == 1, "no second job while delayed read held");
+        Require(!timed.Prepare() && slow.Reads == 1 && perf.LastExit == ReadExit.Busy, "no second job while delayed read held");
         slow.Version++; slow.Text = "# Replacement"; release.Set();
         Require(finished.Wait(TimeSpan.FromSeconds(5)), "worker released");
         Require(SpinWait.SpinUntil(() => perf.Run(() => new object(), new Deadline(() => 0, 100)) != null, 5000), "worker quiescent");
         Require(slow.Writes == 0 && slow.Text == "# Replacement" && !timed.Busy, "expired result discarded");
+        Require(perf.LastExit == ReadExit.Returned, "successful retry classified");
+        Require(perf.Run<object>(() => null, new Deadline(() => 0, 5000)) == null &&
+            perf.LastExit == ReadExit.NoResult, "unsupported input classified separately from a timeout");
         Console.WriteLine($"Transaction checks {count} passed");
         return count;
     }

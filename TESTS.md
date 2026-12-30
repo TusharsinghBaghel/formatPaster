@@ -1,4 +1,4 @@
-# RC3 verification record
+# RC4 verification record
 
 **Linux x64 tests passed. Windows application testing is pending.** All fixtures use synthetic data. The portable build is an unsigned Windows x64 release candidate.
 
@@ -14,11 +14,15 @@
 | A late preview could appear over another child control or show a different clipboard version. The preview could split a grapheme. A repeated manual replacement could add a second guard or discard rich data. | Check child, process and clipboard identity across the preview handoff. Truncate at text elements. Suppress repeat replacement of the same profile and exact version. |
 | A recognized host may own a Windows dialog or password-style field. | Check class, style and GUI state before automatic conversion. Simulated field and input flags pass. The Windows test includes a real synthetic password control for later verification. |
 
+RC4 also resolved three concrete data defects. Markdown preview had returned Unicode unchanged, losing rich-copy structure. A backslash could cause a table border to become part of a cell. Quoted TSV could split a logical cell into separate rows or fields. The new tests assert both the resulting structure and the values. Ambiguous terminal wraps and unsupported rich formats are kept as literal text.
+
 ## Independent application evidence
 
 Headless LibreOfficeDev 26.8.0.0.alpha0 on Linux imported bytes emitted by the Release CLI, using a fresh local profile. These checks concern files and imported document structure. They cannot establish which clipboard format Excel or Word selects.
 
 - **Calc XML.** An 8×6 matrix of strings included dates, signed numbers, long IDs, leading zeros, whitespace-only and empty cells, literal apostrophes, combining characters, emoji, formula text and strings resembling XML tags. Readback from flat ODS checked actual text including encoded spaces, cell type and absence of formulas, merges or active links. All 48 values matched. A separate XML formula control calculated 2.
+- **Calc multiline XML.** All 15 values matched in a separate five-row matrix. Embedded tabs, line breaks, quotes and a formula-like continuation stayed in their original logical cells. No formulas were present.
+- **Pandoc GFM.** The actual CLI output from a synthetic browser selection was rendered and checked for heading, literal markers, link destination, nested list start, code and editable HTML table cells.
 - **Calc display.** A separate 4×4 file was auto-detected without specifying the XML filter. All 16 values matched on readback and in a PDF text check. The rendered page visibly retained `00071`, `=1+1`, `-25.00`, `+00.50`, `1E03` and `3/4`.
 - **Calc fallback.** A tab-separated UTF-8 import enabled formula evaluation. The control `=1+1` calculated 2. All nine guarded fields were strings, with zero formulas. **Nine leading apostrophes remained visible.** This limitation persists if an importer selects and displays the guarded fallback.
 - **Writer.** A DOCX generated from the declared HTML byte range contained two named heading levels, nine table cells with the expected values, Unicode, multiline code and list text. Relationships contained one intended hyperlink. An RTF-like source link stayed literal. No field instructions or embedded images were present. A separate rendered page from sample.md showed two different heading sizes, both tables, bullets and a link.
@@ -27,13 +31,13 @@ Run `dotnet build Cli -c Release`, then `python interop.py`. For the second disp
 
 ## Automated coverage
 
-There are **15 C# groups and 17,827 passing assertions**. Most are repeated checks within generated inputs or state transitions. The group descriptions and application imports are more useful than the assertion sum for judging coverage.
+There are **19 C# groups and 18,069 passing assertions**. Most are repeated checks within generated inputs or state transitions. The group descriptions and application imports are more useful than the assertion sum for judging coverage.
 
 | Group | Assertions | Coverage |
 |---|---:|---|
 | Baseline | 14,978 | Includes 1,000 seeded TSV cases, 2,000 random strings, simulated adapter flows, input filtering and limits. |
 | Independent RC1 audit | 84 | Original reproductions spanning structure, Excel, events, recovery and unsupported input. |
-| Transactions | 61 | Publication order, preclear refusal, partial writes, rollback, stale focus and timed readers. |
+| Transactions | 63 | Publication order, preclear refusal, partial writes, rollback, stale focus and timed readers. |
 | Hook flow | 405 | 17 scenarios across five process categories including reentry, suppression and exactly-once forwarding. |
 | Race sequences | 132 | Four targeted cases and 128 seeded sequences of 100 events, including locks, switching, retry and recopy. |
 | Recovery | 21 | Same-owner races, unresolved output, last-moment disable or pause, lost focus and a throwing forwarder. |
@@ -45,15 +49,19 @@ There are **15 C# groups and 17,827 passing assertions**. Most are repeated chec
 | Table boundaries | 71 | Irregular frame refusal, mixed prose, neighboring grids, balanced code and escaped pipes. |
 | Document structure | 371 | Parsed HTML, nested lists, Unicode widths, URL rules and generated tables. |
 | Terminal tables | 228 | Twelve styles across LF, CRLF and CR, with ambiguous data and diagram fallbacks. |
+| Portable diagnostic core | 11 | Same 10,087-unit Excel input as the benchmark. Cutoff after read and before commit, successful retry, focus, forwarding and restoration. |
+| Markdown conversion | 21 | Synthetic browser and Office CF_HTML, UTF-8 offsets, source selection, fallback, quoted TSV, terminal grids and original Markdown. |
+| Quoted spreadsheet | 119 | Includes 96 generated rectangular matrices with formulas, punctuation, breaks and tabs, plus malformed inputs and size limits. |
+| Terminal fidelity | 89 | Five frame styles with indentation, Unicode, blank keys, wrapping and literal backticks and backslashes. |
 | Boundaries | 56 | Input limits, invalid Unicode, controls, aggregate size and pathological delimiter runs. |
 
 The following checks are recorded separately.
 
-- **69 CLI processes** start the real command-line entry point. Python independently checks exit status, exact bytes, markup, XML data, sample.md and rejection paths.
-- **31 static source checks** inspect expected code patterns for privacy, focus, timing and publication order. These checks are limited and cannot prove OS behavior.
+- **83 CLI processes** start the real command-line entry point. Python independently checks exit status, exact bytes, markup, XML data, sample.md and rejection paths.
+- **34 static source checks** inspect expected code patterns for privacy, focus, timing and publication order. These checks are limited and cannot prove OS behavior.
 - **Build checks** inspect x64 Windows PE signatures, GUI and console subsystems, nine icon resources, matching dependencies, runtime notices, ZIP paths and CRCs. The packer uses a fresh allowlisted source directory.
-- **Timing** is in [PERFORMANCE.md](PERFORMANCE.md). One of 1,640 requests in the expanded simulated run bypassed conversion.
+- **Timing** is in [PERFORMANCE.md](PERFORMANCE.md). RC3 recorded one unexplained-at-the-time bypass out of 1,640. The current harness identifies deadline and busy-worker bypasses and checks that they leave the synthetic clipboard unchanged.
 
 ## Still to verify
 
-The separate Windows diagnostic cross-builds with 21 UI conditions and 19 clipboard conditions. Neither run is included in the Linux totals. A skip is inconclusive. [WINDOWS.md](WINDOWS.md) covers actual hotkeys, ownership, focus, high DPI, Narrator, Office editability and formula detection, Notepad Markdown settings and WhatsApp draft rendering.
+The separate Windows diagnostic cross-builds with 33 default conditions and 21 optional clipboard conditions. Eleven portable conditions also run under Linux as part of the core suite. Neither run is included in the Linux totals. A skip is inconclusive. [WINDOWS.md](WINDOWS.md) covers actual hotkeys, ownership, focus, high DPI, Narrator, Office editability and formula detection, Notepad Markdown settings and WhatsApp draft rendering.

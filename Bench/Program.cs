@@ -1,17 +1,11 @@
 using PasteLens;
+using static DispatchFixture;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-static string Table(int n, int extra = 0)
-{
-    var b = new StringBuilder("| ID | Name | Value | Status |\n| --- | --- | --- | --- |\n");
-    string suffix = new string('x', extra);
-    for (int i = 0; i < n; i++) b.Append($"| {i:00000} | Zoë {i} | =1+1 | 新 👩🏽‍💻{suffix} |\n");
-    return b.ToString();
-}
 const string markdown = "# Shipping 🚀\n## Items\n- **Order** 00032\n- See [example](https://example.org/x?a=1&b=2)\n\n";
 const string box = "┌────────┬────────┬──────────┐\n│ Client │ Code   │ Stage    │\n├────────┼────────┼──────────┤\n│ Zoë    │ 00071  │ Ready    │\n│ 東京   │ 00072  │ Review   │\n│ Ada    │ 00073  │ Ready    │\n└────────┴────────┴──────────┘";
 string large = Table(1100, 130);
@@ -61,3 +55,19 @@ Console.WriteLine();
 Console.WriteLine($"Peak process working set observed {Process.GetCurrentProcess().PeakWorkingSet64 / (1024d * 1024d):F1} MiB. Output length checksum {witness}.");
 
 Worker.Measure(cases);
+
+var nativeHtml = Encoding.UTF8.GetBytes(Writer.ClipboardHtml(Writer.Make(markdown + Table(4), Target.Word).Html!));
+var richSample = new Clip(new(1, 1), "Fallback", false, "Synthetic HTML", IncomingHtml: nativeHtml);
+for (int i = 0; i < 30; i++) _ = MarkdownSource.FromClipboard(richSample, false);
+var richTimes = new double[200];
+for (int i = 0; i < richTimes.Length; i++)
+{
+    long start = Stopwatch.GetTimestamp();
+    var result = MarkdownSource.FromClipboard(richSample, false);
+    richTimes[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    if (result?.Text.StartsWith("# Shipping 🚀", StringComparison.Ordinal) != true ||
+        !result.Text.Contains("| 00000 | Zoë 0 |", StringComparison.Ordinal))
+        throw new InvalidOperationException("CF_HTML conversion lost rich source structure");
+}
+Array.Sort(richTimes);
+Console.WriteLine($"Markdown preview CF_HTML {nativeHtml.Length} bytes across {richTimes.Length} runs. Median {richTimes[100]:F3} ms, P95 {richTimes[189]:F3} ms, max {richTimes[^1]:F3} ms.");

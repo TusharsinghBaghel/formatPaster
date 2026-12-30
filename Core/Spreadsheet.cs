@@ -14,8 +14,17 @@ internal static class Spreadsheet
         @"^(?:true|false|[0-9]{1,4}[-/:][0-9]{1,4}([-/:][0-9]{1,4})?([ t][0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)?|[0-9]+([.,][0-9]+)+([eE][+-]?[0-9]+)?%?|[0-9]+(?:[eE][+-]?[0-9]+|%)|[.,][0-9]+%?)$",
         RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    internal static Payload Literal(string clean, List<string> notes) =>
-        Serialize(clean.Split('\n').Select(row => row.Split('\t')), notes);
+    internal static Payload Literal(string clean, List<string> notes)
+    {
+        var shape = QuotedTsv.Read(clean, out var rows);
+        if (shape == QuoteShape.Rectangular)
+        {
+            notes.Add(@"Quoted fields decoded. TSV shows \n, \t and \\.");
+            return Serialize(rows, notes, true);
+        }
+        if (shape == QuoteShape.Unclear) notes.Add("Unclear quotes. Kept physical rows and tabs.");
+        return Serialize(clean.Split('\n').Select(row => row.Split('\t')), notes);
+    }
 
     internal static Payload Structured(Document document)
     {
@@ -35,7 +44,7 @@ internal static class Spreadsheet
         return Serialize(Rows(document.Blocks), document.Notes);
     }
 
-    static Payload Serialize(IEnumerable<string[]> rows, List<string> notes)
+    static Payload Serialize(IEnumerable<string[]> rows, List<string> notes, bool quoted = false)
     {
         var text = new StringBuilder();
         var data = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n");
@@ -68,14 +77,20 @@ internal static class Spreadsheet
                 {
                     string value = row[i];
                     if (value.Length > 32766) throw new ArgumentException("Choose cells with up to 32,766 characters.");
-                    if (value.Any(char.IsControl)) throw new ArgumentException("Remove control characters inside cells.");
+                    if (quoted && value.AsSpan().Count('\n') > 253)
+                        throw new ArgumentException("Choose cells with at most 253 line breaks.");
+                    if (!quoted && value.Any(char.IsControl))
+                        throw new ArgumentException("Remove control characters inside cells.");
+                    string visible = quoted ? QuotedTsv.Display(value) : value;
+                    if (visible.Length > 32766)
+                        throw new ArgumentException("Guarded fields must fit within 32,766 characters after escaping.");
                     if (i != 0) text.Append('\t');
-                    if (value.Length > 0) text.Append('\'').Append(value);
+                    if (value.Length > 0) text.Append('\'').Append(visible);
                     Begin("Cell");
                     Attr("StyleID", "Text");
                     Begin("Data");
                     Attr("Type", "String");
-                    if (value.Length > 0 && (value[0] == ' ' || value[^1] == ' ' || value.Contains("  ", StringComparison.Ordinal)))
+                    if (value.Length > 0 && (quoted || value[0] == ' ' || value[^1] == ' ' || value.Contains("  ", StringComparison.Ordinal)))
                         xml.WriteAttributeString("xml", "space", null, "preserve");
                     xml.WriteString(value);
                     xml.WriteEndElement();

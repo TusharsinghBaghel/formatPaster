@@ -1,4 +1,4 @@
-# PasteLens RC3
+# PasteLens RC4
 
 PasteLens is a portable Windows x64 tray utility for pasting Markdown, terminal tables and plain text into a compatible destination. Conversion is local and deterministic. The tray app and separate diagnostic were cross-built on Linux. Windows integration is pending.
 
@@ -20,7 +20,7 @@ Run the [Windows checks](WINDOWS.md) before using important material.
 | Word | HTML with 24 to 12 point headings, editable table markup, emphasis, nested lists, code and explicit HTTP(S) links. Unicode fallback is shown by default. The app's paste settings matter. Try Keep Source Formatting. |
 | Excel | Literal XML Spreadsheet cells followed by guarded Unicode TSV. The preview shows TSV. Compatible XML readers receive unprefixed values. The TSV fallback may display apostrophes. Excel's actual format choice is unverified. |
 | Notepad / Plain | Readable text with heading hashes removed and estimated column widths. |
-| Markdown | The original syntax for a formatting-enabled Notepad version and view. The receiving app decides whether to render headings and tables. |
+| Markdown | Converts supported browser and Office HTML, standalone terminal tables and TSV. Keeps existing Markdown. Paste the result into a Markdown editor or a compatible Notepad view. |
 | WhatsApp | A text draft with bold headings, emphasis markers, readable list lines, visible URLs and monospaced tables when possible. Some marks may stay visible. Wide rows can wrap. PasteLens does not send the draft. |
 | Original | The current clipboard Unicode text within input limits. Replacing with Original still removes all other formats. Use Escape to keep the entire clipboard unchanged. |
 
@@ -28,18 +28,24 @@ Run the [Windows checks](WINDOWS.md) before using important material.
 
 ### Excel values and safety
 
-Tabs take precedence as literal cell separators. Each newline begins a row. Quoted multiline CSV and embedded tabs in one logical value are outside the grammar. A Markdown or terminal table becomes a cell matrix. Markdown cell contents are kept literal apart from escaped pipe separators. IDs, decimals, dates, signs and formula strings stay text in the XML data. Blank cells stay blank. Automatic routing also recognizes common coercion risks such as padded IDs, long digit strings, signed values, formula prefixes and date or exponent patterns. Unambiguous short positive integers outside a table can stay native.
+Tabs ordinarily separate cells and line breaks separate rows. In rectangular TSV, a field wrapped in double quotes can contain tabs and line breaks. One such field is required before the converter interprets quoting. An unclear selection is kept as physical fields with a note. General CSV is outside the grammar. A Markdown or terminal table becomes a cell matrix. Markdown cell contents are kept literal apart from escaped pipe separators. IDs, decimals, dates, signs and formula strings stay text in the XML data. Blank cells stay blank. Automatic routing also recognizes common coercion risks such as padded IDs, long digit strings, signed values, formula prefixes and date or exponent patterns. Unambiguous short positive integers outside a table can stay native.
 
-Each nonempty TSV field gets a leading ASCII apostrophe. That includes ordinary text and legitimate formulas. Calc preserved all tested XML values exactly. Its separate TSV import displayed the added marks. Excel may choose either path or apply other settings. Test a blank sheet before relying on either.
+Each nonempty TSV field gets a leading ASCII apostrophe. That includes ordinary text and legitimate formulas. Quoted TSV produces exact XML cell values with normalized line breaks. The guarded TSV displays embedded line breaks and tabs as literal \n and \t and doubles existing backslashes. Calc preserved all tested XML values exactly. Its separate TSV import displayed the added marks. Excel may choose either path or apply other settings. Test a blank sheet before relying on either.
 
 **Protection applies only to generated Excel output.** Native paste can evaluate formulas, including when the automatic path bypasses on uncertainty, timeout or failure. Other profiles, text pasted in edit mode, subsequent editing and exports have different semantics. A receiving app can interpret pasted text. Inspect untrusted input in a plain editor first. Keep secrets, production data and live terminals out of testing.
+
+### Converting to Markdown
+
+Copy a browser or Office selection, open preview and choose **Markdown**. Review the Markdown source, replace the clipboard, then paste normally. The converter handles headings, paragraphs, nested lists, emphasis, code, HTTP(S) links and simple tables. Markdown tables use the first row of standalone TSV or terminal data as a header. Embedded cell breaks use `<br>` and embedded tabs show as `\t`. A Markdown renderer may display these differently.
+
+Supported CF_HTML takes precedence within the Markdown profile. Preview requires a Unicode clipboard representation alongside the HTML so replacement can be checked and recovered. Original still gives the Unicode selection. Unsupported shapes, including merged or nested HTML tables, CSS-driven Office lists, images, malformed HTML and RTF-only copies, show a note and put the Unicode text in a code block. For terminal tables, a blank first column immediately after another row can indicate wrapping. PasteLens keeps those lines intact unless a row divider makes the boundary clear.
 
 ## Privacy and recovery
 
 - No API, telemetry, clipboard history, browser inspection, stored preferences or message sending. Clipboard data exists in memory during processing, while a preview is open or during a short restoration attempt. Managed memory is not guaranteed to be erased immediately.
 - The optional keyboard hook runs on its own message thread. It checks physical Ctrl+V without Shift, Alt or Windows modifiers. It never records keystrokes, types text, presses Enter or replays an event. Other key events pass through.
 - The automatic path recognizes WINWORD, EXCEL, Notepad and WhatsApp. Browsers, unknown hosts, common system dialogs, password-style edit controls and inconsistent focus use native paste. Custom controls and panes may be misclassified. Explicit preview is available for unknown targets.
-- Only an explicit preview or recognized paste requests Unicode. The automatic path bypasses incoming rich, image, custom and externally marked private formats. Preview identifies HTML, RTF or XML Spreadsheet presence and reads only the Unicode representation. It never loads source HTML, RTF, external images or scripts. Generated links are limited to vetted HTTP(S) syntax up to 2,048 UTF-16 units. Review destinations before opening any link.
+- Only an explicit preview or recognized paste requests Unicode. The automatic path bypasses incoming rich, image, custom and externally marked private formats. Explicit preview captures Unicode and bounded CF_HTML under the same clipboard receipt. Only Markdown interprets the HTML fragment, using a local parser with a small set of supported tags. Source RTF, remote images, scripts and stylesheet files are never loaded. Generated links are limited to vetted HTTP(S) syntax up to 2,048 UTF-16 units. Review destinations before opening any link.
 - A timed worker reads and converts. Late results cannot write. The owner, clipboard sequence, expected text, foreground window, focused child, pause state and deadline are checked before clearing. The app prepares native buffers for the replacement and recovery first.
 - Temporary output requests exclusion from Windows clipboard monitoring. Other local software can still read it. After about 1.35 seconds PasteLens attempts to restore the prior Unicode if the exact version still belongs to it. Same-control repeats renew the interval. A paste in another destination requests early restoration. A newer copy wins, including during a destination switch. Locks allow retries for up to about ten seconds.
 - After a failed recovery the stored source is released. Only clipboard identity is retained to avoid reprocessing a failed version. For an explicit replacement only its identity and profile are remembered. If a warning appears, copy the source again.
@@ -52,7 +58,7 @@ Clipboard replacement is best effort. A crash, shutdown, failed native call or a
 
 Preview and CLI accept up to 200,000 UTF-16 units and 10,000 lines. Structured conversion permits up to 128 columns and 20,000 recognized cells, including associated rows in the spreadsheet output. Excel fields allow 32,766 units before the guard. Oversized, merged, ragged, nested or incomplete tables may remain literal or be rejected. Repeated spaces alone need a confirming rule or manual inference. Standard ANSI color sequences are stripped in conversion. Other controls can cause refusal. Use Original for unchanged Unicode within input limits.
 
-CJK and emoji widths are estimates. Columns wider than 64 display cells skip padding. Full CommonMark, deeply nested inline formatting, wrapped cells, RTF rendering, images, OCR and diagram reconstruction are outside this version. Elevated windows, remote sessions, IMEs and app-specific paste handlers may behave differently.
+CJK and emoji widths are estimates. Columns wider than 64 display cells skip padding. Full CommonMark, deeply nested inline formatting, spreadsheet layout from wrapped terminal rows, RTF rendering, images, OCR and diagram reconstruction are outside this version. Elevated windows, remote sessions, IMEs and app-specific paste handlers may behave differently.
 
 ## Build and verify
 
@@ -74,9 +80,10 @@ Examples for a command prompt or Bash after building Cli
 dotnet Cli/bin/Release/net10.0/Cli.dll Word < sample.md
 dotnet Cli/bin/Release/net10.0/Cli.dll Excel < sample.md
 dotnet Cli/bin/Release/net10.0/Cli.dll Excel --xml < sample.md
+dotnet Cli/bin/Release/net10.0/Cli.dll Markdown --cf-html < selection.cfhtml
 ```
 
-Word emits CF_HTML with its byte-offset header. Excel emits guarded TSV by default and the typed XML representation with `--xml`. The other profiles emit UTF-8 text. Notes go to stderr. The CLI is a test and inspection entry point. It does not touch the clipboard.
+Word emits CF_HTML with its byte-offset header. Excel emits guarded TSV by default and the typed XML representation with `--xml`. The other profiles emit UTF-8 text. Markdown accepts raw CF_HTML bytes with `--cf-html`. If they cannot be converted, the CLI returns 1 because this input mode carries no separate Unicode fallback. Notes go to stderr. The CLI is a test and inspection entry point. It does not touch the clipboard.
 
 - Core contains parsing, rendering, paste and preview decisions, ownership checks and event forwarding.
 - Desk contains the WinForms tray, modeless preview, optional keyboard hook and Win32 clipboard adapter.

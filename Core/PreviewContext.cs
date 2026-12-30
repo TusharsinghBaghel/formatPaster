@@ -26,7 +26,8 @@ public readonly record struct PreviewContext(nint Window, Focus? Origin)
         Capture(desktop, foreground) == this && desktop.Current == requested;
 
     public static Payload? Render(Clip clip, Target profile, bool infer, StagedFormat? previous) =>
-        clip.Stamp.Valid && previous == new StagedFormat(clip.Stamp, profile) ? null : Writer.Make(clip.Text, profile, infer);
+        clip.Stamp.Valid && previous == new StagedFormat(clip.Stamp, profile) ? null :
+            profile == Target.Markdown ? MarkdownSource.FromClipboard(clip, infer) : Writer.Make(clip.Text, profile, infer);
 
     public static string VisibleText(string source)
     {
