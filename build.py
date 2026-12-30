@@ -13,9 +13,9 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'out'
-DOCS=['START HERE.txt','README.md','TESTS.md','CHANGELOG.md','WINDOWS.md','PERFORMANCE.md','sample.md']
+DOCS=['START HERE.txt','README.md','TESTS.md','CHANGELOG.md','WINDOWS.md','PERFORMANCE.md','COMPATIBILITY.md','sample.md']
 SUBPROJECTS=['Core','Cli','Desk','Check','Bench','WindowsCheck']
-PYTHON=['verify.py','build.py','inspect_release.py','interop.py','tray_icon.py']
+PYTHON=['verify.py','build.py','inspect_release.py','interop.py','render_qa.py','tray_icon.py']
 env={**os.environ,'DOTNET_CLI_TELEMETRY_OPTOUT':'1','DOTNET_NOLOGO':'1','PYTHONUTF8':'1'}
 
 def run(folder,*args):
@@ -85,7 +85,7 @@ def main():
     if not __debug__ or os.environ.get('PYTHONOPTIMIZE'):
         raise RuntimeError("Checks require Python assertion mode")
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--with-libreoffice',action='store_true',help='Also import synthetic HTML/TSV with soffice')
+    parser.add_argument('--with-libreoffice',action='store_true',help='Also import synthetic HTML, XML Spreadsheet and TSV with soffice')
     args=parser.parse_args()
     files=[Path(f) for f in DOCS+PYTHON+['.gitignore','global.json','Directory.Build.props','Desk/PasteLens.ico']]
     for project in SUBPROJECTS:
@@ -101,7 +101,7 @@ def main():
             shutil.copyfile(ROOT/f,dest)
         binary=build(source,work,args.with_libreoffice)
         # Assemble only after all tests and both target builds have succeeded.
-        a,b=work/'PasteLens-rc2-win-x64.zip',work/'PasteLens-rc2-source.zip'
+        a,b=work/'PasteLens-rc3-win-x64.zip',work/'PasteLens-rc3-source.zip'
         archive(a,binary)
         archive(b,[(source/f,f.as_posix()) for f in files])
         for path in (a,b):

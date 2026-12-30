@@ -1,26 +1,35 @@
-PasteLens RC2     Windows x64     Portable, unsigned
+PasteLens RC3    Portable for Windows x64    Unsigned
 
-1. Extract everything to a new folder. Exit RC1 if it is already in the tray.
-2. Open app\PasteLens.exe. Look for the blue clipboard with a green clip
-   in the notification area or its overflow. No main window opens.
-3. Copy the raw text of sample.md. In a blank document press Ctrl+Alt+Shift+V.
-   Preview opens by the caret or pointer. Choose Word with the arrow keys.
-   Escape cancels. Alt+R replaces all clipboard formats, then use Ctrl+V.
-4. To use ordinary Ctrl+C and Ctrl+V, right-click the tray icon and turn on
-   Seamless Ctrl+V. The setting lasts until exit. Repeat the copy in step 3
-   and paste into a blank Word document. No prompt is expected.
-5. To return to normal, untick the setting or choose Exit PasteLens.
+1. Close older copies. Extract the entire ZIP to a new folder. Run
+   app\PasteLens.exe as a normal user. Find the blue clipboard icon with
+   a green clip in the notification area or its overflow.
 
-The preview shortcut changed in RC2 to leave Office Paste Special available.
-If it is busy, double-click the tray icon. Unknown apps use normal paste.
+2. Open sample.md as raw text in a plain editor. Copy the text. In a blank
+   document, press Ctrl+Alt+Shift+V. The small preview opens by the caret
+   or pointer. Use arrows to choose the destination. Escape cancels.
 
-Start with disposable material. The native Windows workflow still needs
-validation. Excel output is guarded text. Some clients show apostrophes.
-Native bypass does not apply those guards. This utility never presses Enter
-or sends a message. Avoid live shells, passwords and private content.
+3. Alt+R replaces ALL clipboard formats with the selected output. Return
+   to the intended field and paste with Ctrl+V. This replacement persists
+   until you copy something else. Recopy the source to revise it.
 
-README.md explains scope, limitations and building from source.
-WINDOWS.md gives explicit checks and expected results.
-TESTS.md and PERFORMANCE.md document the Linux evidence.
-The optional PasteLens.Checks.exe needs a command-line option and is separate
-from the tray app. No install, administrator rights or account is required.
+4. For ordinary Ctrl+C and Ctrl+V, right-click the icon and enable
+   Seamless Ctrl+V. It starts off, lasts only for this session and uses
+   temporary clipboard changes. Copy the sample again and test in Word.
+   A supported paste needs no popup. Unknown apps use native paste.
+
+5. Uncheck Seamless Ctrl+V to disable it, or choose Exit PasteLens.
+   If the preview shortcut is busy, double-click the tray icon.
+
+Start with disposable data. Windows and Office behavior still need testing.
+Excel gets typed text plus a guarded fallback. The fallback can display
+apostrophes. Native paste, including a bypass on error, has no PasteLens
+formula protection. Never rely on automatic conversion for untrusted data.
+Keep secrets and real commands out of tests. PasteLens never presses Enter.
+
+WINDOWS.md gives the Windows checks and exact expected spreadsheet values.
+README.md explains privacy, installation, limitations and rebuilding.
+TESTS.md and PERFORMANCE.md record Linux tests and measured timings.
+COMPATIBILITY.md separates documented support from observed behavior.
+
+The optional app\PasteLens.Checks.exe is a diagnostic for Command Prompt.
+The tray needs no installer, administrator rights, service or account.

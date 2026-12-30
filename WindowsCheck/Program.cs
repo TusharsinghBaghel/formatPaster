@@ -122,6 +122,18 @@ internal static class Program
         Application.DoEvents();
         Require(!panel.Visible && panel.Staged == null && desktop.Writes == 0, "modeless cancellation without write");
 
+        const string guarded = "'001\t'=1+1";
+        using var seen = new Preview(desktop, new(desktop.Current, guarded, false, "Synthetic"), Target.Excel, point,
+            new StagedFormat(desktop.Current, Target.Excel));
+        seen.Show();
+        Application.DoEvents();
+        Require(!((Button)seen.AcceptButton!).Enabled && All(seen).OfType<TextBox>().Single().Text == guarded,
+            "reopening guarded fallback cannot add apostrophes");
+        All(seen).OfType<ComboBox>().Single().SelectedIndex = (int)Target.Original;
+        Require(((Button)seen.AcceptButton).Enabled, "explicitly choosing a different profile remains available");
+        seen.CancelButton!.PerformClick();
+        Application.DoEvents();
+
         string longSource = new string('x', 23999) + "e\u0301 with a tail";
         using var longPanel = new Preview(desktop, new(desktop.Current, longSource, true, "Synthetic"), Target.Original, point);
         longPanel.Show();

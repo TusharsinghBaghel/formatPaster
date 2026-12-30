@@ -64,6 +64,18 @@ internal static class TypedChecks
         string tooMany = string.Join("\n", Enumerable.Repeat("a|b|c", 6666)) + "\n\nfirst\nsecond";
         try { Writer.Make(tooMany, Target.Excel); Check(false, "total grid plus prose limit"); }
         catch (ArgumentException) { Check(true, "total limit"); }
+        var denseRow = Enumerable.Repeat("x", 100).ToArray();
+        var dense = Enumerable.Repeat(denseRow, 200).ToArray();
+        string Tiles(int size) => string.Join('\n', dense.Take(size).Select(r => string.Join('\t', r)));
+        var maximum = Writer.Make(Tiles(200), Target.Excel);
+        Matrix("20,000 cells", maximum, dense);
+        Check(maximum.SpreadsheetXml!.Length < 2000000, "bounded dense representation");
+        Matrix("11,999-unit automatic", Automatic.Convert(Tiles(60), Target.Excel), dense.Take(60).ToArray());
+        Check(Automatic.Convert(Tiles(61), Target.Excel) == null, "over automatic cutoff");
+        try { Writer.Make(Tiles(200) + "\nA", Target.Excel); Check(false, "20,001 cells rejected"); }
+        catch (ArgumentException) { Check(true, "20,001 cells rejected"); }
+        var empty = Enumerable.Repeat("", 128).ToArray();
+        Matrix("128 empty columns", Writer.Make(string.Join('\t', empty), Target.Excel), [empty]);
         Console.WriteLine($"Typed spreadsheet checks {count - errors}/{count} passed");
         if (errors > 0) throw new InvalidOperationException("Typed spreadsheet regression");
         return count;

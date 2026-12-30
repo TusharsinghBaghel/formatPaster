@@ -1,5 +1,27 @@
 # PasteLens release notes
 
+## RC3
+
+### Spreadsheet fidelity
+
+- Publish XML Spreadsheet text cells ahead of guarded Unicode TSV. Preserve literal values, including signs, padded IDs, dates, whitespace and formula-shaped strings. No active formulas or Excel HTML are generated. The CLI exposes the typed variant with `Excel --xml`.
+- Guard a broader set of date, exponent, percentage and decimal patterns. Enforce the aggregate 20,000-cell limit across tables and associated text.
+- Calc readback preserved 48 of 48 strings. The TSV fallback still displayed leading apostrophes. Excel format selection remains unverified.
+
+### Formatting and ambiguity
+
+- Added UTF-8 context information and CRLF normalization to the Word transfer. Kept ordered-list semantics even when the fallback text is unchanged.
+- Kept multiline markup source and literal RTF inert. Left oversized or suspicious URLs as text. Validated delimiter balance, frame corners and divider counts. Detached trailing prose and adjacent Markdown from ASCII frames.
+- Clarified WhatsApp Windows limitations. Notepad keeps its plain default and explicit Markdown option.
+
+### Paste and preview
+
+- Require the exact restore receipt before preparing for a changed destination. Recheck pause permission before clearing. Preserve typed and HTML data for rollback. Distinguish an unresolved restore from an idle session.
+- Skip standard dialogs, password-style edits, menu states and cross-process focus. The optional hook remains off by default. No event replay or automatic send.
+- Bind preview to the requested clipboard identity and focused control. Reopening on a newer copy discards stale output. A previous manual result cannot be reformatted under the same profile and clipboard version.
+- Keep whole text elements at the preview cutoff. Reuse conversion results during HTML inspection, enable per-monitor DPI handling and add accessible output labels.
+- Added synthetic LibreOffice readback and display probes, six new core test groups and expanded Windows diagnostics. See [TESTS.md](TESTS.md) for Linux evidence and [WINDOWS.md](WINDOWS.md) for unverified native checks.
+
 ## RC2
 
 This iteration concentrates on correctness, fallback and testability. It does not add a service, account, online conversion or clipboard history.

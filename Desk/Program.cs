@@ -27,6 +27,7 @@ internal sealed class Tray : Control
     readonly ToolStripMenuItem toggle = new("&Seamless Ctrl+V  •  this session");
     readonly bool registered;
     Preview? preview;
+    StagedFormat? latest;
     bool opening, closing;
     public Tray()
     {
@@ -127,7 +128,8 @@ internal sealed class Tray : Control
                 Notice("Copy text first, or retry with a smaller selection.");
                 return;
             }
-            var panel = building = new Preview(desktop, clip, initial.Profile, anchor);
+            if (latest?.Stamp != clip.Stamp) latest = null;
+            var panel = building = new Preview(desktop, clip, initial.Profile, anchor, latest);
             if (closing || !initial.Matches(desktop, Desktop.GetForegroundWindow(), clip.Stamp))
             {
                 panel.Dispose();
@@ -139,7 +141,8 @@ internal sealed class Tray : Control
                 if (!ReferenceEquals(preview, panel)) return;
                 preview = null;
                 if (closing || opening) return;
-                await seamless.Resume(panel.Staged);
+                if (panel.Staged.HasValue) latest = panel.Staged;
+                await seamless.Resume(panel.Staged?.Stamp);
                 if (!opening && preview == null && !closing) toggle.Enabled = true;
             };
             panel.Show();

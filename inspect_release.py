@@ -19,7 +19,7 @@ checks={
  "focus control belongs to foreground app": "GetWindowThreadProcessId(info.Focus" in desktop and "focusedPid != pid" in desktop,
  "distinct tray mark": "ExtractAssociatedIcon" in tray and "ApplicationIcon" in (desk/"Desk.csproj").read_text(encoding="utf-8"),
  "accessible preview status": "LiveSetting" in view and "AccessibleDescription" in view,
- "versioned release": "1.0.0-rc.2" in Path("Directory.Build.props").read_text(encoding="utf-8"),
+ "versioned release": "1.0.0-rc.3" in Path("Directory.Build.props").read_text(encoding="utf-8"),
  "activate only on preview request": "initial.Matches(desktop, Desktop.GetForegroundWindow()," in tray and "SetForegroundWindow" not in tray,
  "no input injection API or shell execution":not re.search(r'\b(SendInput|keybd_event|SendKeys|PostMessage|ShellExecute|Process\.Start|WM_PASTE)\b',sources+core),
  "no network or persistent clipboard write APIs":not re.search(r'\b(HttpClient|WebClient|Socket|WebRequest|FileStream|File|Directory|Registry|Clipboard\.Set)\b',sources+core),

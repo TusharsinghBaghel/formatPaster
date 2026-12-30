@@ -3,8 +3,8 @@ namespace PasteLens;
 sealed class Preview : Form
 {
     public Stamp SourceStamp { get; }
-    public Stamp? Staged { get; private set; }
-    public Preview(IDesktop desktop, Clip clip, Target target, Point anchor)
+    public StagedFormat? Staged { get; private set; }
+    public Preview(IDesktop desktop, Clip clip, Target target, Point anchor, StagedFormat? previous = null)
     {
         SourceStamp = clip.Stamp;
         SuspendLayout();
@@ -69,8 +69,17 @@ sealed class Preview : Form
             {
                 if (output == null || rendered != (mode, infer.Checked))
                 {
-                    output = Writer.Make(clip.Text, mode, infer.Checked);
+                    output = PreviewContext.Render(clip, mode, infer.Checked, previous);
                     rendered = (mode, infer.Checked);
+                }
+                if (output == null)
+                {
+                    options.Visible = false;
+                    body.Text = PreviewContext.VisibleText(clip.Text);
+                    body.AccessibleName = "Current clipboard text";
+                    copy.Enabled = false;
+                    status.Text = "Already formatted for this profile. Press Esc, then Ctrl+V. Copy the source again to revise it.";
+                    return;
                 }
                 string result = source.Checked && source.Enabled ? output.Html! : output.Text;
                 body.AccessibleName = mode switch
@@ -102,7 +111,7 @@ sealed class Preview : Form
             try
             {
                 var result = desktop.Replace(new(clip, output, CanCommit: () => !expired && !IsDisposed && ContainsFocus));
-                if (result.Success) { Staged = result.Stamp; Close(); return; }
+                if (result.Success) { Staged = new(result.Stamp, (Target)chooser.SelectedIndex); Close(); return; }
                 if (result.State == WriteState.Changed) { Expire(); return; }
                 if (result.State is WriteState.Failed or WriteState.RolledBack)
                 {

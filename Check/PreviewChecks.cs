@@ -88,6 +88,19 @@ internal static class PreviewChecks
         }
         Verify(PreviewContext.VisibleText(prefix + "y") == prefix + "y", "full-length preview");
         Verify(PreviewContext.VisibleText(prefix + "yz") == prefix + "y\r\n… preview truncated", "ASCII truncation");
+        foreach (var mode in new[] { Target.Excel, Target.Word, Target.WhatsApp, Target.Plain, Target.Markdown, Target.Original })
+        {
+            string firstSource = mode == Target.Excel ? "0001\t=1+1" : "# Topic";
+            var first = Writer.Make(firstSource, mode);
+            var stamp = new Stamp(123, 42);
+            var fallback = new Clip(stamp, first.Text, false, "PasteLens");
+            var previous = new StagedFormat(stamp, mode);
+            Payload? TryAgain(Clip clip, Target target) => PreviewContext.Render(clip, target, true, previous);
+            Verify(TryAgain(fallback, mode) == null, "no second pass on " + mode);
+            Verify(TryAgain(fallback with { Stamp = new Stamp(124, 42) }, mode) != null, "fresh version " + mode);
+            Verify(TryAgain(fallback with { Stamp = new Stamp(123, 43) }, mode) != null, "changed owner " + mode);
+            Verify(TryAgain(fallback, mode == Target.Plain ? Target.Original : Target.Plain) != null, "manual override " + mode);
+        }
         Console.WriteLine($"Preview checks {count - failures}/{count} passed");
         if (failures != 0) throw new InvalidOperationException("Preview regression");
         return count;

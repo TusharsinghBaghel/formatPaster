@@ -1,6 +1,10 @@
 using System.Globalization;
 namespace PasteLens;
 
+// Remember only the latest manual replacement. A second conversion of its
+// Unicode fallback could discard Word structure or guard Excel fields twice.
+public readonly record struct StagedFormat(Stamp Stamp, Target Profile);
+
 // Metadata only. No clipboard contents or window titles are retained here.
 public readonly record struct PreviewContext(nint Window, Focus? Origin)
 {
@@ -20,6 +24,9 @@ public readonly record struct PreviewContext(nint Window, Focus? Origin)
     public bool Matches(IDesktop desktop, nint foreground, Stamp requested) =>
         requested.Valid && foreground == Window && (Origin == null || Origin.Value.Window == Window) &&
         Capture(desktop, foreground) == this && desktop.Current == requested;
+
+    public static Payload? Render(Clip clip, Target profile, bool infer, StagedFormat? previous) =>
+        clip.Stamp.Valid && previous == new StagedFormat(clip.Stamp, profile) ? null : Writer.Make(clip.Text, profile, infer);
 
     public static string VisibleText(string source)
     {

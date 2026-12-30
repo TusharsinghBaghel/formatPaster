@@ -16,6 +16,7 @@ const string markdown = "# Shipping 🚀\n## Items\n- **Order** 00032\n- See [ex
 const string box = "┌────────┬────────┬──────────┐\n│ Client │ Code   │ Stage    │\n├────────┼────────┼──────────┤\n│ Zoë    │ 00071  │ Ready    │\n│ 東京   │ 00072  │ Review   │\n│ Ada    │ 00073  │ Ready    │\n└────────┴────────┴──────────┘";
 string large = Table(1100, 130);
 string near = Table(260);
+static string Dense(int rows, int cols) => string.Join('\n', Enumerable.Repeat(string.Join('\t', Enumerable.Repeat("x", cols)), rows));
 var cases = new (string Name, Target Mode, string Input, int Samples)[]{
     ("Markdown",Target.Word,markdown+Table(4),400),
     ("Terminal",Target.Word,box,400),
@@ -23,6 +24,8 @@ var cases = new (string Name, Target Mode, string Input, int Samples)[]{
     ("Wide TSV",Target.Excel,string.Concat(Enumerable.Repeat("Zoë\t00232\t-0.25\t=SUM(1,2)\t李\t👨‍👦\n",250)),180),
     ("Near auto limit",Target.Word,near,100),
     ("Near auto limit",Target.Excel,near,100),
+    ("Dense 6,000 cells",Target.Excel,Dense(60, 100),60),
+    ("Max 20,000 cells",Target.Excel,Dense(200, 100),20),
     ("Large preview",Target.Word,large,25),
     ("Large preview",Target.Plain,large,25),
     ("Malformed inline",Target.Word,new string('[',50000)+new string('*',50000)+new string('`',50000)+new string('<',49000),20),
