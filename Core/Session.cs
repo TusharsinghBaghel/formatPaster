@@ -237,7 +237,8 @@ public static class Automatic
 
 public static class Shortcut
 {
-    // Only query modifiers after identifying a physical V key-down.
+    // Ignore injected, lower-integrity injected, Alt-context and key-up flags
+    // before querying modifiers. A physical extended key may have bit 0 set.
     public static bool Matches(int key, int flags, Func<int, bool> down) =>
-        key == 86 && (flags & 0x10) == 0 && down(17) && !down(18) && !down(16) && !down(91) && !down(92);
+        key == 86 && (flags & (0x02 | 0x10 | 0x20 | 0x80)) == 0 && down(17) && !down(18) && !down(16) && !down(91) && !down(92);
 }

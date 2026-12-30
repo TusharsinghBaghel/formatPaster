@@ -92,6 +92,9 @@ internal static class Program
         Require(panel.Visible && !panel.Modal && !panel.ShowInTaskbar && !panel.MaximizeBox, "compact modeless preview");
         Require(area.Contains(panel.Bounds), "preview fits primary work area");
         Require(combo.AccessibleName == "Destination" && body.ReadOnly && body.AccessibleName != null, "named keyboard controls");
+        using var password = new TextBox { UseSystemPasswordChar = true };
+        Require(Desktop.AllowedSurface(panel.Handle, body.Handle, 0), "normal edit field permits formatting");
+        Require(!Desktop.AllowedSurface(panel.Handle, password.Handle, 0), "synthetic password edit field is excluded");
         Require(combo.SelectedIndex == (int)Target.Word && body.Text.StartsWith("東京 🚀"), "Word plain fallback");
         var html = controls.OfType<CheckBox>().Single(c => c.Text.Contains("HTML"));
         var infer = controls.OfType<CheckBox>().Single(c => c != html);

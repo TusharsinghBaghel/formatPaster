@@ -27,6 +27,8 @@ checks={
  "seamless opt-in":'toggle.Click' in tray and tray.find('hook = SetWindowsHookExW')>tray.find('toggle.Click'),
  "no automatic hook installation on startup":not re.search(r'hook\s*=\s*SetWindowsHookExW',tray.split('toggle.Click')[0]),
  "uses focused child and foreground":'GetGUIThreadInfo' in desktop and 'GetForegroundWindow' in desktop,
+ "no foreign field content queries": "AllowedSurface(window, info.Focus, info.Flags)" in desktop and
+     "FocusPolicy.Allowed(" in desktop and "GetWindowText" not in sources and "SendMessage" not in sources,
  "ownership check":'GetClipboardOwner' in desktop,
  "no large clipboard expansion in CLI":'ReadToEnd(' not in cli,
  "no Paste Special shortcut collision":'0x4003, 86' not in tray and 'Ctrl+Alt+V' not in tray,

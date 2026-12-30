@@ -13,6 +13,8 @@ internal sealed class Desktop(nint owner) : IDesktop
     [DllImport(U)] internal static extern nint GetForegroundWindow();
     [DllImport(U)] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport(U)] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+    [DllImport(U, CharSet = CharSet.Unicode)] static extern int GetClassName(nint hwnd, StringBuilder name, int capacity);
+    [DllImport(U, SetLastError = true, ExactSpelling = true)] static extern nint GetWindowLongPtrW(nint hwnd, int index);
     [DllImport(U)] static extern bool ClientToScreen(nint hwnd, ref Point point);
     [DllImport(U)] static extern bool OpenClipboard(nint hwnd);
     [DllImport(U)] static extern bool CloseClipboard();
@@ -50,6 +52,20 @@ internal sealed class Desktop(nint owner) : IDesktop
             return GetClipboardSequenceNumber() == before ? new(before, window) : default;
         }
     }
+    static string? WindowClass(nint window)
+    {
+        var name = new StringBuilder(260);
+        return GetClassName(window, name, name.Capacity) > 0 ? name.ToString() : null;
+    }
+
+    internal static bool AllowedSurface(nint window, nint field, int guiFlags)
+    {
+        const int styleIndex = -16; // GWL_STYLE
+        var style = GetWindowLongPtrW(field, styleIndex);
+        if (style == 0 && Marshal.GetLastPInvokeError() != 0) return false;
+        return FocusPolicy.Allowed(WindowClass(window), WindowClass(field), guiFlags, style.ToInt64());
+    }
+
     public Focus Active()
     {
         var window = GetForegroundWindow();
@@ -60,7 +76,9 @@ internal sealed class Desktop(nint owner) : IDesktop
             info.Focus == 0 || info.Active != window || info.MenuOwner != 0 || info.MoveSize != 0) return default;
         if (GetWindowThreadProcessId(info.Focus, out uint focusedPid) == 0 || focusedPid != pid) return default;
         using var process = Process.GetProcessById((int)pid);
-        return new(window, pid, process.ProcessName, info.Focus);
+        string name = process.ProcessName;
+        if (Session.Detect(name).HasValue && !AllowedSurface(window, info.Focus, info.Flags)) return default;
+        return new(window, pid, name, info.Focus);
     }
 
     public static Point Anchor()
