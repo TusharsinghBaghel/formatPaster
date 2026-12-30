@@ -112,7 +112,7 @@ public static partial class Writer
             return Spreadsheet.Structured(doc);
         }
         if (automatic && doc.NeedsReview) return null;
-        if (target == Target.WhatsApp) notes.Add("Chat formatting depends on client. Wide tables may wrap.");
+        if (target == Target.WhatsApp) notes.Add("Some chat marks may stay visible on Windows. Wide tables can wrap.");
         string Text(Block b) => Format(b, target == Target.Word ? Target.Plain : target);
         string text = string.Join("\n", doc.Blocks.Select(Text)).ReplaceLineEndings("\r\n");
         bool semantic = target == Target.Word && (hasGrid || doc.Blocks.Any(b => b is Line { Marker.Length: > 0 }));

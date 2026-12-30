@@ -113,11 +113,18 @@ internal sealed class Seamless(Action<Warning> warning)
         });
     }
 
-    public Task<bool> PauseForPreview()
+    public async Task<Stamp?> PauseForPreview(Stamp requested)
     {
         paused = true;
-        if (background == null) return Task.FromResult(true);
-        return Dispatch(() => { session!.Tick(true); return session.Settled; });
+        if (!requested.Valid) return null;
+        if (background == null) return requested;
+        Stamp? approved = null;
+        bool ok = await Dispatch(() =>
+        {
+            approved = session!.ForPreview(requested);
+            return approved.HasValue;
+        });
+        return ok ? approved : null;
     }
 
     public Task<bool> Resume(Stamp? manual)

@@ -26,13 +26,15 @@ internal static class Program
         }
         try
         {
-            Application.SetHighDpiMode(HighDpiMode.SystemAware);
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using var owner = new Control { Visible = false };
-            var desktop = new Desktop(owner.Handle);
-            if (args[0] == "--ui") Ui(desktop);
-            else if (!ClipboardChecks(desktop, owner.Handle)) return 3;
+            if (args[0] == "--ui") Ui();
+            else
+            {
+                using var owner = new Control { Visible = false };
+                if (!ClipboardChecks(new Desktop(owner.Handle), owner.Handle)) return 3;
+            }
             Console.WriteLine($"{passed} checks passed. No Office or chat application was exercised.");
             return 0;
         }
@@ -57,32 +59,79 @@ internal static class Program
         }
     }
 
-    static void Ui(Desktop desktop)
+    // A private in-memory adapter ensures UI-only checks can never touch the real clipboard.
+    sealed class UiDesktop : IDesktop
     {
+        public Stamp Current { get; set; } = new(1, 1);
+        public int Writes;
+        public Focus Active() => throw new InvalidOperationException("Unexpected focus probe");
+        public Clip? Read(bool simpleOnly = false, Stamp? expected = null) => throw new InvalidOperationException("Unexpected read");
+        public WriteResult Replace(Change change)
+        {
+            if (change.Before.Stamp != Current || change.CanCommit?.Invoke() == false) return new(WriteState.Changed);
+            Writes++;
+            Current = new(Current.Version + 1, 1);
+            return new(WriteState.Applied, Current);
+        }
+    }
+
+    static void Ui()
+    {
+        var desktop = new UiDesktop();
         var area = Screen.PrimaryScreen!.WorkingArea;
-        using var panel = new Preview(desktop, new(default, Source, true, "Synthetic"), Target.Word, new Point(area.Right - 1, area.Bottom - 1));
+        var point = new Point(area.Right - 1, area.Bottom - 1);
+        using var panel = new Preview(desktop, new(desktop.Current, Source, true, "Synthetic"), Target.Word, point);
         panel.Show();
         Application.DoEvents();
         var controls = All(panel).ToList();
         var combo = controls.OfType<ComboBox>().Single();
         var body = controls.OfType<TextBox>().Single();
-        Require(panel.Visible && !panel.ShowInTaskbar && !panel.MaximizeBox, "compact modeless preview");
+        var status = controls.OfType<Label>().Single();
+        var copy = controls.OfType<Button>().Single(b => ReferenceEquals(panel.AcceptButton, b));
+        var cancel = controls.OfType<Button>().Single(b => ReferenceEquals(panel.CancelButton, b));
+        Require(panel.Visible && !panel.Modal && !panel.ShowInTaskbar && !panel.MaximizeBox, "compact modeless preview");
         Require(area.Contains(panel.Bounds), "preview fits primary work area");
         Require(combo.AccessibleName == "Destination" && body.ReadOnly && body.AccessibleName != null, "named keyboard controls");
         Require(combo.SelectedIndex == (int)Target.Word && body.Text.StartsWith("東京 🚀"), "Word plain fallback");
         var html = controls.OfType<CheckBox>().Single(c => c.Text.Contains("HTML"));
+        var infer = controls.OfType<CheckBox>().Single(c => c != html);
+        Require(Control.IsMnemonic('i', infer.Text) && Control.IsMnemonic('h', html.Text) &&
+            Control.IsMnemonic('r', copy.Text) && Control.IsMnemonic('c', cancel.Text), "keyboard mnemonics");
+        Require(status.LiveSetting == System.Windows.Forms.Automation.AutomationLiveSetting.Polite && copy.AccessibleDescription != null,
+            "status announcement and replacement description");
+        Require(combo.TabIndex < body.TabIndex && infer.TabIndex < html.TabIndex && copy.TabIndex < cancel.TabIndex, "tab order");
         html.Checked = true;
-        Require(body.Text.Contains("<h1 ") && body.Text.Contains("<table "), "generated HTML source");
+        Require(body.Text.Contains("<h1 ") && body.Text.Contains("<table ") && body.AccessibleName == "Generated Word HTML", "generated HTML source");
         combo.SelectedIndex = (int)Target.Excel;
-        Require(!html.Enabled && body.Text.Contains("'0001\t'=1+1"), "guarded cells");
+        Require(!html.Visible && body.Text.Contains("'0001\t'=1+1"), "guarded cells");
+        Require(status.Text.Contains("XML") && body.AccessibleName == "Guarded tab-separated fallback", "spreadsheet representation explained");
         combo.SelectedIndex = (int)Target.WhatsApp;
         Require(body.Text.StartsWith("*東京 🚀*") && body.Text.Contains("```"), "chat markers");
+        combo.SelectedIndex = (int)Target.Markdown;
+        Require(body.Text == Source && !infer.Visible && !html.Visible, "optional Markdown pass-through");
         combo.SelectedIndex = (int)Target.Original;
         Require(body.Text == Source, "original text");
-        Require(panel.CancelButton != null && panel.AcceptButton != null, "cancel and accept buttons registered");
-        panel.CancelButton!.PerformClick();
+        panel.Size = panel.MinimumSize;
         Application.DoEvents();
-        Require(!panel.Visible && panel.Staged == null, "modeless cancellation without write");
+        Require(new[] { copy, cancel }.All(b => b.Visible && panel.ClientRectangle.Contains(panel.RectangleToClient(b.RectangleToScreen(b.ClientRectangle)))),
+            "both actions fit at minimum size");
+        cancel.PerformClick();
+        Application.DoEvents();
+        Require(!panel.Visible && panel.Staged == null && desktop.Writes == 0, "modeless cancellation without write");
+
+        string longSource = new string('x', 23999) + "e\u0301 with a tail";
+        using var longPanel = new Preview(desktop, new(desktop.Current, longSource, true, "Synthetic"), Target.Original, point);
+        longPanel.Show();
+        Application.DoEvents();
+        var longBody = All(longPanel).OfType<TextBox>().Single();
+        Require(longBody.Text == new string('x', 23999) + "\r\n… preview truncated", "preview cutoff preserves graphemes");
+        desktop.Current = new(2, 1);
+        longPanel.AcceptButton!.PerformClick();
+        Application.DoEvents();
+        Require(longBody.TextLength == 0 && !((Button)longPanel.AcceptButton).Enabled && desktop.Writes == 0 && longPanel.Staged == null,
+            "recopy clears stale text and prevents replacement");
+        longPanel.CancelButton!.PerformClick();
+        Application.DoEvents();
     }
 
     static bool ClipboardChecks(Desktop desktop, nint owner)
@@ -99,6 +148,10 @@ internal static class Program
         var mismatched = new Focus((nint)(-1), 1, "Synthetic");
         Require(desktop.Replace(new(clip!, rich, mismatched)).State == WriteState.Changed, "stale target refused");
         Require(desktop.Current == clip!.Stamp, "refusal preserves sequence");
+        Require(desktop.Replace(new(clip, rich, CanCommit: () => false)).State == WriteState.Changed &&
+            desktop.Current == clip.Stamp, "last-moment pause veto");
+        Require(desktop.Replace(new(clip, rich, Deadline: new Deadline(() => 42, 41))).State == WriteState.Changed &&
+            desktop.Current == clip.Stamp, "expired requests keep source");
         Require(lab.LockProbe(() => desktop.Read() == null &&
             desktop.Replace(new(clip, rich)).State == WriteState.Unavailable), "contended clipboard is untouched");
         var applied = desktop.Replace(new(clip, rich));

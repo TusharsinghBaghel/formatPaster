@@ -87,7 +87,7 @@ internal static class Spreadsheet
             xml.WriteEndElement();
             xml.WriteEndElement();
         }
-        notes.Add("Text cells. The TSV fallback may show apostrophes.");
+        notes.Add("XML stores literal text. TSV may show apostrophes.");
         return new(text.ToString(), null, notes, data.ToString());
     }
 

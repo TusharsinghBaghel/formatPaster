@@ -141,6 +141,26 @@ public sealed class Session(IDesktop desktop, Func<long> now, ReadBudget? worker
         }
         return null;
     }
+    // Preview may replace a temporary output with the source. Never use a
+    // different copy made while the request was waiting for the hook thread.
+    public Stamp? ForPreview(Stamp requested)
+    {
+        if (processing || !requested.Valid || requested == abandoned || desktop.Current != requested) return null;
+        if (pending?.Temporary.Stamp != requested)
+        {
+            pending = null;
+            return requested;
+        }
+        processing = true;
+        try
+        {
+            var receipt = Restore(true);
+            return receipt.HasValue && desktop.Current == receipt.Value ? receipt : null;
+        }
+        catch (Exception) { ExpireIfNecessary(); return null; }
+        finally { processing = false; }
+    }
+
     public bool Prepare(Stamp? staged = null)
     {
         if (processing || !Allowed()) return false;

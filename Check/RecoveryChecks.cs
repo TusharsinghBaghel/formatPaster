@@ -11,7 +11,6 @@ internal static class RecoveryChecks
             if (!passed && errors++ < 16) Console.Error.WriteLine("FAIL " + label);
         }
         static Session Start(Fake f, Func<bool>? permitted = null) => new(f, () => f.Time, null, permitted) { Enabled = true };
-        static bool Settled(Session s) => s.Settled;
         foreach (Focus invalid in new Focus[] { new(1, 32, "winword", 0), new(7, 0, "excel", 32), new(0, 7, "whatsapp", 10) })
         {
             var f = new Fake { Window = invalid, Text = "0001\t=1+1" };
@@ -56,10 +55,10 @@ internal static class RecoveryChecks
             else Check(!session.Prepare(), "failed staging passes through");
             f.Fail = null;
             int before = f.Reads;
-            Check(session.TakeNotice() == Warning.WriteFailed && !Settled(session), "unconfirmed state survives notice " + restore);
+            Check(session.TakeNotice() == Warning.WriteFailed && !session.Settled, "unconfirmed state survives notice " + restore);
             Check(!session.Prepare() && f.Reads == before, "failure version blocked " + restore);
             f.Text = "0003\t+4"; f.Version++; f.Owner++;
-            Check(Settled(session) && session.Prepare() && f.Text == "'0003\t'+4", "fresh user copy after failure " + restore);
+            Check(session.Settled && session.Prepare() && f.Text == "'0003\t'+4", "fresh user copy after failure " + restore);
             session.Tick(true);
         }
         var locked = new Fake();
@@ -67,9 +66,9 @@ internal static class RecoveryChecks
         Check(stopped.Prepare(), "expired setup");
         locked.Locked = true; locked.Time = 10001;
         stopped.Tick(true);
-        Check(!Settled(stopped) && !stopped.Busy && stopped.TakeNotice() == Warning.RestoreExpired, "failed restore blocks preview and shutdown success");
+        Check(!stopped.Settled && !stopped.Busy && stopped.TakeNotice() == Warning.RestoreExpired, "failed restore blocks preview and shutdown success");
         locked.Locked = false; locked.Version++;
-        Check(Settled(stopped), "new copy clears abandoned identity");
+        Check(stopped.Settled, "new copy clears abandoned identity");
         var fwd = new Fake();
         var dispatch = Start(fwd);
         int callsToNext = 0;

@@ -24,7 +24,7 @@ internal sealed class Tray : Control
     readonly Seamless seamless;
     readonly NotifyIcon icon = new() { Text = "PasteLens • " + ShortcutName };
     readonly ContextMenuStrip menu = new();
-    readonly ToolStripMenuItem toggle = new("Seamless Ctrl+V  •  this session");
+    readonly ToolStripMenuItem toggle = new("&Seamless Ctrl+V  •  this session");
     readonly bool registered;
     Preview? preview;
     bool opening, closing;
@@ -99,27 +99,36 @@ internal sealed class Tray : Control
     async void ShowPreview()
     {
         if (closing || opening) return;
-        if (preview != null) { preview.Activate(); return; }
         opening = true;
         toggle.Enabled = false;
+        Preview? building = null;
         try
         {
-            var initial = Desktop.GetForegroundWindow();
+            var stamp = desktop.Current;
+            if (preview is { } existing)
+            {
+                if (stamp.Valid && existing.SourceStamp == stamp) { existing.Activate(); return; }
+                // Supersede the old panel without resuming the hook in between.
+                preview = null;
+                existing.Close();
+            }
+            var initial = PreviewContext.Capture(desktop, Desktop.GetForegroundWindow());
             var anchor = Desktop.Anchor();
-            if (!await seamless.PauseForPreview()) { Notice("Clipboard busy. Please retry."); return; }
-            Target target = Target.Plain;
-            try { target = Session.Detect(desktop.Active().Name ?? "") ?? Target.Plain; }
-            catch (Exception) { /* A protected foreground process can still use manual profiles. */ }
-            var requested = desktop.Current;
+            if (await seamless.PauseForPreview(stamp) is not { } requested)
+            {
+                Notice("Clipboard changed or unavailable. Copy your selection again.");
+                return;
+            }
+            if (closing || !initial.Matches(desktop, Desktop.GetForegroundWindow(), requested)) return;
             var clip = await Task.Run(() => desktop.Read(expected: requested)).WaitAsync(TimeSpan.FromSeconds(2));
-            if (closing || initial != Desktop.GetForegroundWindow()) return;
+            if (closing || !initial.Matches(desktop, Desktop.GetForegroundWindow(), requested)) return;
             if (clip == null || clip.Text.Length == 0)
             {
                 Notice("Copy text first, or retry with a smaller selection.");
                 return;
             }
-            var panel = new Preview(desktop, clip, target, anchor);
-            if (closing || initial != Desktop.GetForegroundWindow() || desktop.Current != clip.Stamp)
+            var panel = building = new Preview(desktop, clip, initial.Profile, anchor);
+            if (closing || !initial.Matches(desktop, Desktop.GetForegroundWindow(), clip.Stamp))
             {
                 panel.Dispose();
                 return;
@@ -127,23 +136,28 @@ internal sealed class Tray : Control
             preview = panel;
             panel.FormClosed += async (_, _) =>
             {
+                if (!ReferenceEquals(preview, panel)) return;
                 preview = null;
-                if (closing) return;
+                if (closing || opening) return;
                 await seamless.Resume(panel.Staged);
-                toggle.Enabled = !opening;
+                if (!opening && preview == null && !closing) toggle.Enabled = true;
             };
             panel.Show();
-            panel.Activate();
         }
-        catch (Exception) { preview = null; Notice("Preview unavailable. Copy a smaller selection or retry."); }
+        catch (Exception)
+        {
+            preview = null;
+            building?.Dispose();
+            if (!closing) Notice("Preview unavailable. Copy a smaller selection or retry.");
+        }
         finally
         {
-            opening = false;
             if (!closing && preview == null)
             {
                 await seamless.Resume(null);
-                toggle.Enabled = true;
+                if (!closing) toggle.Enabled = true;
             }
+            opening = false;
         }
     }
     protected override void Dispose(bool disposing)

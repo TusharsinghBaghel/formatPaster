@@ -1,0 +1,37 @@
+using System.Globalization;
+namespace PasteLens;
+
+// Metadata only. No clipboard contents or window titles are retained here.
+public readonly record struct PreviewContext(nint Window, Focus? Origin)
+{
+    public Target Profile => Session.Detect(Origin?.Name) ?? Target.Plain;
+    public static PreviewContext Capture(IDesktop desktop, nint foreground)
+    {
+        Focus? focus = null;
+        try
+        {
+            var current = desktop.Active();
+            if (current.Window != 0 && current.Process != 0 && current.Control != 0) focus = current;
+        }
+        catch (Exception) { /* Protected windows can still use explicit plain preview. */ }
+        return new(foreground, focus);
+    }
+
+    public bool Matches(IDesktop desktop, nint foreground, Stamp requested) =>
+        requested.Valid && foreground == Window && (Origin == null || Origin.Value.Window == Window) &&
+        Capture(desktop, foreground) == this && desktop.Current == requested;
+
+    public static string VisibleText(string source)
+    {
+        const int limit = 24000;
+        if (source.Length <= limit) return source;
+        int end = 0;
+        while (end < limit)
+        {
+            int length = StringInfo.GetNextTextElementLength(source.AsSpan(end));
+            if (end + length > limit) break;
+            end += length;
+        }
+        return source[..end] + "\r\n… preview truncated";
+    }
+}
