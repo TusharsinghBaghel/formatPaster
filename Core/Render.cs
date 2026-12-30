@@ -24,6 +24,20 @@ public static partial class Writer
         var body = Columns.Align(rows);
         return mode == Target.WhatsApp ? Fence(body) : body;
     }
+    // Used only for explicit AI preview. Rows were obtained by slicing source text.
+    public static Payload RenderTableSuggestion(string[][] rows, Target target, bool header)
+    {
+        var grid = new Grid(rows, header, false, false);
+        var notes = new List<string> { header ? "AI suggestion. First row is a header." : "AI suggestion. All rows are data." };
+        return target switch
+        {
+            Target.Word => new(Table(grid, Target.Plain).ReplaceLineEndings("\r\n"), Table(grid, Target.Word), notes),
+            Target.Excel => Spreadsheet.Structured(new([grid], notes, false)),
+            Target.Markdown => new(MarkdownSource.SuggestedTable(rows, header).ReplaceLineEndings("\r\n"), null, notes),
+            _ => throw new ArgumentException("This profile does not support table suggestions.")
+        };
+    }
+
     static string Fence(string s) => s.Contains("```") ? s : "```\n" + s + "\n```";
     static string Format(Block block, Target mode)
     {

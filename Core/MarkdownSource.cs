@@ -87,6 +87,9 @@ public static partial class MarkdownSource
         return b.ToString().TrimEnd('\n');
     }
 
+    internal static string SuggestedTable(string[][] rows, bool header) =>
+        Table(rows.Select(row => row.Select(Escape).ToArray()).ToArray(), header);
+
     static string LiteralCell(string value, List<string> notes, bool quoted = false)
     {
         // Markdown tables cannot contain physical newlines or guarantee tabs.

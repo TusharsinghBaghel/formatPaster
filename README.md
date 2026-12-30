@@ -1,6 +1,10 @@
-# PasteLens RC4
+# PasteLens RC4.1 alpha
 
 PasteLens is a portable Windows x64 tray utility for pasting Markdown, terminal tables and plain text into a compatible destination. Conversion is local and deterministic. The tray app and separate diagnostic were cross-built on Linux. Windows integration is pending.
+
+## Optional local AI
+
+[Local AI setup](LOCAL%20AI.md) explains the experimental suggestion for eligible space-separated tables. It is off unless enabled for that process and runs only when requested in preview. Existing conversion and ordinary paste use their deterministic paths.
 
 ## Start in a blank document
 
@@ -42,7 +46,7 @@ Supported CF_HTML takes precedence within the Markdown profile. Preview requires
 
 ## Privacy and recovery
 
-- No API, telemetry, clipboard history, browser inspection, stored preferences or message sending. Clipboard data exists in memory during processing, while a preview is open or during a short restoration attempt. Managed memory is not guaranteed to be erased immediately.
+- The regular paste path uses local code. The optional local AI preview sends only the explicitly selected eligible rows to a separately launched loopback model. No external inference, keys, runtime downloads, telemetry, clipboard history or message sending. Clipboard data exists in memory during processing, while a preview is open or during a short restoration attempt. Managed memory is not guaranteed to be erased immediately.
 - The optional keyboard hook runs on its own message thread. It checks physical Ctrl+V without Shift, Alt or Windows modifiers. It never records keystrokes, types text, presses Enter or replays an event. Other key events pass through.
 - The automatic path recognizes WINWORD, EXCEL, Notepad and WhatsApp. Browsers, unknown hosts, common system dialogs, password-style edit controls and inconsistent focus use native paste. Custom controls and panes may be misclassified. Explicit preview is available for unknown targets.
 - Only an explicit preview or recognized paste requests Unicode. The automatic path bypasses incoming rich, image, custom and externally marked private formats. Explicit preview captures Unicode and bounded CF_HTML under the same clipboard receipt. Only Markdown interprets the HTML fragment, using a local parser with a small set of supported tags. Source RTF, remote images, scripts and stylesheet files are never loaded. Generated links are limited to vetted HTTP(S) syntax up to 2,048 UTF-16 units. Review destinations before opening any link.

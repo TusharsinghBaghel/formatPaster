@@ -1,4 +1,5 @@
 using PasteLens;
+using PasteLens.Ai;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -38,6 +39,7 @@ internal static class Program
             {
                 PortableSmoke.Run(Require);
                 Ui();
+                AiPreview();
             }
             else
             {
@@ -166,6 +168,47 @@ internal static class Program
             "recopy clears stale text and prevents replacement");
         longPanel.CancelButton!.PerformClick();
         Application.DoEvents();
+    }
+
+    sealed class FakeTableModel : ITableModel
+    {
+        public int Calls;
+        public TaskCompletionSource<string?> Result = new();
+        public Task<string?> Classify(string rows, CancellationToken stopping)
+        {
+            Calls++;
+            return Result.Task;
+        }
+    }
+
+    static void AiPreview()
+    {
+        var desktop = new UiDesktop();
+        var mock = new FakeTableModel();
+        using var panel = new Preview(desktop,
+            new(desktop.Current, "Name  ID\r\n東京  0007\r\nAda  0008", true, "Synthetic"),
+            Target.Word, Screen.PrimaryScreen!.WorkingArea.Location, localModel: mock);
+        panel.Show();
+        Application.DoEvents();
+        var button = All(panel).OfType<Button>().Single(b => b.Text.Contains("Local &AI"));
+        var body = All(panel).OfType<TextBox>().Single();
+        Require(button.Visible && button.Enabled && mock.Calls == 0, "AI appears for the eligible selection without querying");
+        button.Focus();
+        button.PerformClick();
+        Application.DoEvents();
+        Require(mock.Calls == 1 && desktop.Writes == 0 && ((Button)panel.AcceptButton!).Enabled, "explicit request leaves regular replacement available");
+        mock.Result.SetResult("1");
+        var status = All(panel).OfType<Label>().Single();
+        Require(SpinWait.SpinUntil(() => { Application.DoEvents(); return status.Text.Contains("First row is a header"); }, 2000) &&
+            body.Text.Contains("0007") && desktop.Writes == 0, "suggested preview never writes clipboard");
+        mock.Result = new();
+        button.Focus();
+        button.PerformClick();
+        desktop.Current = new(2, 1);
+        mock.Result.SetResult("2");
+        Require(SpinWait.SpinUntil(() => { Application.DoEvents(); return !((Button)panel.AcceptButton!).Enabled; }, 2000) &&
+            body.TextLength == 0 && desktop.Writes == 0, "stale suggestion discards content without touching a fresh copy");
+        panel.CancelButton!.PerformClick();
     }
 
     static bool ClipboardChecks(Desktop desktop, nint owner)

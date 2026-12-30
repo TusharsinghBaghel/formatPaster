@@ -1,4 +1,58 @@
-# RC4 conversion timings
+# RC4.1 alpha local model measurements
+
+Two official GGUF checkpoints ran through the actual C# loopback client and validated preview pipeline. The shared Linux VM reported three logical CPUs, a two-CPU cgroup quota and an AMD EPYC 7763 host. llama.cpp b13810 ran CPU-only with two inference and two batch threads, one slot, a 1,024-token context, non-thinking mode and prompt caching disabled. Models were downloaded during development and SHA-256 checked against the publishers' metadata.
+
+| Checkpoint | Download bytes | Peak RSS | Server ready | First request | Median warm request | Longest warm request | Correct model decisions | Suggestions | Timeouts |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| SmolLM2-360M-Instruct Q8_0 | 386,404,992 | 461.6 MiB | 1.08 s | 1.28 s | 2.45 s | 3.78 s | 5/12 | 2/12, 1 correct | 0 |
+| Qwen3-0.6B Q8_0 | 639,446,688 | 799.9 MiB | 3.70 s | 3.75 s | 1.89 s | 4.02 s | 4/12 | 2/12, 1 correct | 2 |
+
+Server-ready time is measured from process launch to HTTP health. This is a process start on a VM where the model files had just been used, so the operating system could cache them. First request includes initial client work. Warm median includes 11 later requests and any timeouts. RSS is the Linux server process high-water mark. Windows wall time and memory may differ.
+
+Each case has a labeled expected choice. Four have a header, four are headerless data, and four are spaced prose. RC4's default preview matched 4/12. Scoring the displayed result after falling back to RC4 on abstention or timeout gives SmolLM2 4/12 and Qwen3 5/12. Leaving a preview unchanged also preserves whatever loose-column interpretation RC4 had already made. This is a small exploratory test. Neither model gave consistently useful suggestions.
+
+The first, longer prompt measured 3.41 s and 3.38 s warm medians and 3/12 and 2/12 exact decisions, respectively. The final shorter prompt increased abstention, improved the exact decision scores, and lowered both medians. The smaller SmolLM2 is the suggested download for optional experimentation because it required less memory, had the faster first result and timed out zero times in this run. Neither checkpoint is bundled, auto-configured or recommended for repeated production use. The suggestion must be reviewed and remains disabled by default.
+
+Repeat on Linux after building Check in Release with `python model_eval.py /path/to/llama-server /path/to/smollm2.gguf /path/to/qwen3.gguf`. This starts and stops a trusted local runtime for each file. Port 18081 must be free. The only inference input is the synthetic fixture set.
+
+### Actual short-prompt run
+
+```text
+smol.gguf bytes=386404992 ready_ms=1075.45 idle_kib=460244 peak_kib=472648
+items-h Header baseline=Data baseline_ms=149.58 result=Keep state=NoSuggestion ms=1278.67
+status-h Header baseline=Data baseline_ms=0.19 result=Keep state=NoSuggestion ms=1139.50
+codes-h Header baseline=Data baseline_ms=0.59 result=Keep state=NoSuggestion ms=2111.83
+formula-h Header baseline=Data baseline_ms=0.47 result=Header state=Suggested ms=2765.71
+scores-d Data baseline=Data baseline_ms=0.11 result=Header state=Suggested ms=3068.70
+logs-d Data baseline=Data baseline_ms=0.12 result=Keep state=NoSuggestion ms=3783.60
+products-d Data baseline=Data baseline_ms=0.12 result=Keep state=NoSuggestion ms=2564.98
+arrays-d Data baseline=Data baseline_ms=0.10 result=Keep state=NoSuggestion ms=3273.79
+sentences-k Keep baseline=Data baseline_ms=0.08 result=Keep state=NoSuggestion ms=1813.58
+split-k Keep baseline=Data baseline_ms=0.31 result=Keep state=NoSuggestion ms=2446.70
+letter-k Keep baseline=Data baseline_ms=0.95 result=Keep state=NoSuggestion ms=2097.44
+verse-k Keep baseline=Data baseline_ms=0.06 result=Keep state=NoSuggestion ms=1312.28
+Correct 5/12, RC4 preview 4/12, suggested 2/12, correct suggestions 1/2, warm median 2446.70 ms, warm max 3783.60 ms
+SHA-256 48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201
+qwen.gguf bytes=639446688 ready_ms=3698.79 idle_kib=813840 peak_kib=819124
+items-h Header baseline=Data baseline_ms=881.55 result=Header state=Suggested ms=3750.06
+status-h Header baseline=Data baseline_ms=3.47 result=Keep state=NoSuggestion ms=2868.67
+codes-h Header baseline=Data baseline_ms=0.39 result= state=TimedOut ms=4023.98
+formula-h Header baseline=Data baseline_ms=2.29 result= state=TimedOut ms=4000.65
+scores-d Data baseline=Data baseline_ms=0.08 result=Keep state=NoSuggestion ms=3538.14
+logs-d Data baseline=Data baseline_ms=0.11 result=Keep state=NoSuggestion ms=1717.76
+products-d Data baseline=Data baseline_ms=0.12 result=Keep state=NoSuggestion ms=1885.48
+arrays-d Data baseline=Data baseline_ms=0.11 result=Keep state=NoSuggestion ms=1827.51
+sentences-k Keep baseline=Data baseline_ms=0.07 result=Keep state=NoSuggestion ms=1332.59
+split-k Keep baseline=Data baseline_ms=0.12 result=Keep state=NoSuggestion ms=1887.17
+letter-k Keep baseline=Data baseline_ms=0.13 result=Header state=Suggested ms=1664.46
+verse-k Keep baseline=Data baseline_ms=0.06 result=Keep state=NoSuggestion ms=2135.76
+Correct 4/12, RC4 preview 4/12, suggested 2/12, correct suggestions 1/2, warm median 1887.17 ms, warm max 4023.98 ms
+SHA-256 9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031
+```
+
+---
+
+## Inherited deterministic RC4 conversion timings
 
 Release build on the shared Linux cloud VM using .NET SDK 10.0.405. Run the same harness with `dotnet run --project Bench -c Release`. The readings vary with CPU load, JIT compilation, scheduling and garbage collection.
 

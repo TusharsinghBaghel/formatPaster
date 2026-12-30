@@ -9,7 +9,14 @@ view=(desk/'Preview.cs').read_text(encoding="utf-8")
 cli=Path("Cli/Program.cs").read_text(encoding="utf-8")
 core='\n'.join(f.read_text(encoding="utf-8") for f in sorted(Path("Core").glob('*.cs')))
 native=Path("WindowsCheck/Program.cs").read_text(encoding="utf-8")
+backend=Path("Assist/LoopbackModel.cs").read_text(encoding="utf-8")
 checks={
+ "only fixed loopback endpoint without redirects or proxies": backend.count("http://")==1 and "http://127.0.0.1:18081/v1/chat/completions" in backend and
+     all(x in backend for x in ("UseProxy = false","AllowAutoRedirect = false","UseCookies = false","new byte[8193]")),
+ "models only requested explicitly from preview": "assist.Click += async" in view and "PASTELENS_LOCAL_AI" in view and
+     sources.count("TableAssist.RequestAsync(")==1 and "TableAssist" not in tray,
+ "native ordinary paste path has no local model dependency": all(x not in tray+core for x in ("LoopbackModel","ITableModel","Local_AI")),
+
  "rich source read limited to explicit preview": "ReadPreview(Stamp expected) => ReadCore(false, expected, true)" in desktop and
      "ReadCore(simpleOnly, expected, false)" in desktop and "ReadHtml(html)" in desktop and tray.count("ReadPreview(")==1,
  "synthetic diagnostic reads require an owned receipt": "desktop.Read()" not in native and "desktop.Read(true)" not in native and
@@ -25,7 +32,7 @@ checks={
  "focus control belongs to foreground app": "GetWindowThreadProcessId(info.Focus" in desktop and "focusedPid != pid" in desktop,
  "distinct tray mark": "ExtractAssociatedIcon" in tray and "ApplicationIcon" in (desk/"Desk.csproj").read_text(encoding="utf-8"),
  "accessible preview status": "LiveSetting" in view and "AccessibleDescription" in view,
- "versioned release": "1.0.0-rc.4" in Path("Directory.Build.props").read_text(encoding="utf-8"),
+ "versioned release": "1.0.0-rc.4.1.alpha.1" in Path("Directory.Build.props").read_text(encoding="utf-8"),
  "activate only on preview request": "initial.Matches(desktop, Desktop.GetForegroundWindow()," in tray and "SetForegroundWindow" not in tray,
  "no input injection API or shell execution":not re.search(r'\b(SendInput|keybd_event|SendKeys|PostMessage|ShellExecute|Process\.Start|WM_PASTE)\b',sources+core),
  "no network or persistent clipboard write APIs":not re.search(r'\b(HttpClient|WebClient|Socket|WebRequest|FileStream|File|Directory|Registry|Clipboard\.Set)\b',sources+core),

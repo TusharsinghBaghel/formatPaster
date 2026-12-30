@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj"/>
+    <ProjectReference Include="../Assist/Assist.csproj"/>
     <InternalsVisibleTo Include="PasteLens.Checks"/>
   </ItemGroup>
 </Project>

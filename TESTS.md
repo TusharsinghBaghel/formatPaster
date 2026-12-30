@@ -1,4 +1,10 @@
-# RC4 verification record
+# RC4.1 alpha verification
+
+RC4.1 retains the RC4 suite below and adds 54 core assertions and 12 loopback HTTP cases. The full suite contains 20 groups, 18,123 assertions, 83 black-box CLI calls and 37 static checks. The loopback server in the test receives synthetic rows and checks strict responses, no credentials, refusal of redirects and oversize payloads, malformed JSON and timeout. Mocked assist checks cover stale results, focus, adversarial content, cancellation and exact Word, Excel and Markdown value preservation. The headless application imports test the deterministic RC4 formats.
+
+The Windows diagnostic includes four synthetic preview checks in addition to its RC4 checks. Its Windows execution, along with actual clipboard and Office validation, remains pending. Model timings and output quality are in PERFORMANCE.md.
+
+## Inherited RC4 evidence
 
 **Linux x64 tests passed. Windows application testing is pending.** All fixtures use synthetic data. The portable build is an unsigned Windows x64 release candidate.
 

@@ -13,9 +13,9 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'out'
-DOCS=['START HERE.txt','README.md','TESTS.md','CHANGELOG.md','WINDOWS.md','PERFORMANCE.md','COMPATIBILITY.md','sample.md']
-SUBPROJECTS=['Core','Cli','Desk','Check','Bench','WindowsCheck']
-PYTHON=['verify.py','build.py','inspect_release.py','interop.py','render_qa.py','tray_icon.py']
+DOCS=['START HERE.txt','README.md','TESTS.md','CHANGELOG.md','WINDOWS.md','PERFORMANCE.md','COMPATIBILITY.md','LOCAL AI.md','sample.md']
+SUBPROJECTS=['Core','Cli','Desk','Check','Bench','WindowsCheck','Assist']
+PYTHON=['verify.py','build.py','inspect_release.py','interop.py','render_qa.py','tray_icon.py','verify_assist.py','model_eval.py']
 env={**os.environ,'DOTNET_CLI_TELEMETRY_OPTOUT':'1','DOTNET_NOLOGO':'1','PYTHONUTF8':'1'}
 
 def run(folder,*args):
@@ -49,6 +49,7 @@ def build(source,work,interop):
     run(source,'dotnet','run','--project','Check','-c','Release')
     run(source,'dotnet','build','Cli','-c','Release')
     run(source,sys.executable,'verify.py')
+    run(source,sys.executable,'verify_assist.py')
     if interop: run(source,sys.executable,'interop.py')
     run(source,'dotnet','build','Bench','-c','Release')
     app,lab=work/'app',work/'lab'
@@ -62,7 +63,7 @@ def build(source,work,interop):
     for i in range(count):
         size,start=struct.unpack_from('<II',icon,6+i*16+8)
         assert icon[start:start+size] in exe,"App icon missing"
-    for f in ['coreclr.dll','System.Windows.Forms.dll','PasteLens.dll','Core.dll','PasteLens.runtimeconfig.json']:
+    for f in ['coreclr.dll','System.Windows.Forms.dll','PasteLens.dll','Core.dll','Assist.dll','PasteLens.runtimeconfig.json']:
         assert (app/f).stat().st_size
         assert (app/f).read_bytes()==(lab/f).read_bytes(),f+' differs in the Windows test host'
     for suffix in ['.dll','.exe','.deps.json','.runtimeconfig.json']:
@@ -101,7 +102,7 @@ def main():
             shutil.copyfile(ROOT/f,dest)
         binary=build(source,work,args.with_libreoffice)
         # Assemble only after all tests and both target builds have succeeded.
-        a,b=work/'PasteLens-rc4-win-x64.zip',work/'PasteLens-rc4-source.zip'
+        a,b=work/'PasteLens-rc4.1-alpha-win-x64.zip',work/'PasteLens-rc4.1-alpha-source.zip'
         archive(a,binary)
         archive(b,[(source/f,f.as_posix()) for f in files])
         for path in (a,b):

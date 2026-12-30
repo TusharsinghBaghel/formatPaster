@@ -1,9 +1,11 @@
+if (args is ["--local-model"]) return await AssistChecks.Benchmark();
 var suites = new Dictionary<string, Func<int>>
 {
     ["--baseline"] = Baseline.Run,
     ["--audit"] = Audit.Run,
     ["--transactions"] = Transactions.Run,
     ["--portable"] = PortableSmoke.Run,
+    ["--assist"] = AssistChecks.Run,
     ["--hook"] = HookChecks.Run,
     ["--races"] = RaceChecks.Run,
     ["--recovery"] = RecoveryChecks.Run,

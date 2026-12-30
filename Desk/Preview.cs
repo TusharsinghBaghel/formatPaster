@@ -1,10 +1,12 @@
+using PasteLens.Ai;
+
 namespace PasteLens;
 
 sealed class Preview : Form
 {
     public Stamp SourceStamp { get; }
     public StagedFormat? Staged { get; private set; }
-    public Preview(IDesktop desktop, Clip clip, Target target, Point anchor, StagedFormat? previous = null)
+    public Preview(IDesktop desktop, Clip clip, Target target, Point anchor, StagedFormat? previous = null, ITableModel? localModel = null)
     {
         SourceStamp = clip.Stamp;
         SuspendLayout();
@@ -30,7 +32,15 @@ sealed class Preview : Form
         var options = new FlowLayoutPanel { TabIndex = 1, Dock = DockStyle.Top, AutoSize = true };
         var infer = new CheckBox { TabIndex = 0, Text = "&Infer loose columns", Checked = true, AutoSize = true };
         var source = new CheckBox { TabIndex = 1, Text = "Word &HTML source", AutoSize = true };
-        options.Controls.AddRange([infer, source]);
+        var assist = new Button
+        {
+            TabIndex = 2, Text = "Local &AI suggestion", AutoSize = true, Visible = false,
+            AccessibleDescription = "Asks a model running on this computer whether the first row is a header. Review the result before replacing the clipboard."
+        };
+        // Default preview does not probe or start a backend.
+        localModel ??= Environment.GetEnvironmentVariable("PASTELENS_LOCAL_AI") == "1" ? new LoopbackModel() : null;
+        var candidate = localModel != null && previous == null ? TableCandidate.Find(clip) : null;
+        options.Controls.AddRange([infer, source, assist]);
         var body = new TextBox { TabIndex = 2, AccessibleDescription = "Read only. Shows up to 24,000 characters. The entire output is staged.", Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 10), AccessibleName = "Output text preview" };
         var status = new Label { UseMnemonic = false, LiveSetting = System.Windows.Forms.Automation.AutomationLiveSetting.Polite, AutoSize = true, MaximumSize = new Size(460, 0), Padding = new Padding(0, 6, 0, 6) };
         var buttons = new FlowLayoutPanel { TabIndex = 3, AutoSize = true, Dock = DockStyle.Top, FlowDirection = FlowDirection.RightToLeft };
@@ -42,9 +52,18 @@ sealed class Preview : Form
         Payload? output = null;
         (Target Mode, bool Infer)? rendered = null;
         bool expired = false;
+        CancellationTokenSource? pendingAssist = null;
+        Payload? suggestion = null;
+        void CancelAssist()
+        {
+            pendingAssist?.Cancel();
+            pendingAssist = null;
+            suggestion = null;
+        }
         bool hasTabs = clip.Text.Contains('\t');
         void Expire()
         {
+            CancelAssist();
             expired = true;
             output = null;
             copy.Enabled = false;
@@ -65,7 +84,9 @@ sealed class Preview : Form
             source.Visible = source.Enabled = mode == Target.Word;
             infer.Enabled = mode != Target.Original && !(mode == Target.Excel && hasTabs) &&
                 !(mode == Target.Markdown && (hasTabs || clip.IncomingHtml != null));
-            options.Visible = source.Enabled || infer.Enabled;
+            assist.Visible = candidate != null && TableCandidate.Supports(mode);
+            assist.Enabled = pendingAssist == null;
+            options.Visible = source.Enabled || infer.Enabled || assist.Visible;
             try
             {
                 if (output == null || rendered != (mode, infer.Checked))
@@ -73,6 +94,7 @@ sealed class Preview : Form
                     output = PreviewContext.Render(clip, mode, infer.Checked, previous);
                     rendered = (mode, infer.Checked);
                 }
+                if (suggestion != null) output = suggestion;
                 if (output == null)
                 {
                     options.Visible = false;
@@ -108,10 +130,55 @@ sealed class Preview : Form
             catch (ArgumentException ex) { output = null; body.Clear(); copy.Enabled = false; status.Text = ex.Message; }
             catch (Exception) { output = null; body.Clear(); copy.Enabled = false; status.Text = "Cannot preview this selection."; }
         }
-        chooser.SelectedIndexChanged += UpdateView; infer.CheckedChanged += UpdateView; source.CheckedChanged += UpdateView;
+        void ResetView(object? sender, EventArgs e)
+        {
+            CancelAssist();
+            rendered = null;
+            UpdateView(sender, e);
+        }
+        chooser.SelectedIndexChanged += ResetView;
+        infer.CheckedChanged += ResetView;
+        source.CheckedChanged += UpdateView;
+        Deactivate += (_, _) =>
+        {
+            if (!expired && (pendingAssist != null || suggestion != null)) ResetView(null, EventArgs.Empty);
+        };
+        FormClosed += (_, _) => CancelAssist();
+        assist.Click += async (_, _) =>
+        {
+            if (candidate == null || localModel == null || expired || pendingAssist != null || !ContainsFocus) return;
+            var mode = (Target)chooser.SelectedIndex;
+            using var operation = new CancellationTokenSource();
+            pendingAssist = operation;
+            suggestion = null;
+            rendered = null;
+            bool Current() => !IsDisposed && !expired && ContainsFocus && ReferenceEquals(pendingAssist, operation) &&
+                chooser.SelectedIndex == (int)mode && desktop.Current == SourceStamp;
+            body.Focus();
+            UpdateView(null, EventArgs.Empty);
+            status.Text = "Checking with the local model. You can still use the regular preview.";
+            AssistResult result;
+            try { result = await TableAssist.RequestAsync(candidate, mode, localModel, Current, operation.Token); }
+            catch (Exception) { result = new(AssistState.Unavailable); }
+            if (IsDisposed || !ReferenceEquals(pendingAssist, operation)) return;
+            bool current = Current();
+            pendingAssist = null;
+            if (desktop.Current != SourceStamp) { Expire(); return; }
+            suggestion = current ? result.Output : null;
+            rendered = null;
+            UpdateView(null, EventArgs.Empty);
+            if (current && result.State != AssistState.Suggested)
+                status.Text = result.State switch
+                {
+                    AssistState.NoSuggestion => "The local model kept the regular preview.",
+                    AssistState.TimedOut => "The local model timed out. Regular preview is ready.",
+                    _ => "No usable local suggestion. Regular preview is ready."
+                };
+        };
         copy.Click += (_, _) =>
         {
             if (output == null) return;
+            pendingAssist?.Cancel();
             try
             {
                 var result = desktop.Replace(new(clip, output, CanCommit: () => !expired && !IsDisposed && ContainsFocus));

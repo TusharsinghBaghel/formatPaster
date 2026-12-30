@@ -1,5 +1,11 @@
 # PasteLens release notes
 
+## RC4.1 alpha
+
+- Add explicitly requested local classification for ambiguous space-separated tables. The model returns one bounded decision and PasteLens renders the original cells.
+- Keep the normal paste hook and deterministic conversion independent of model availability. Cancel a suggestion on focus, clipboard or profile changes.
+- Ship a CPU-only setup guide and synthetic loopback and model benchmarks. The portable ZIP contains no inference runtime or weights.
+
 ## RC4
 
 - Convert supported browser and Office CF_HTML to Markdown in preview. Keep plain Unicode available in Original. Unsupported rich selections use a labeled code block instead of silently dropping structure.

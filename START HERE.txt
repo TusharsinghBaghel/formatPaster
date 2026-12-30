@@ -1,4 +1,4 @@
-PasteLens RC4    Portable for Windows x64    Unsigned
+PasteLens RC4.1 alpha    Portable for Windows x64    Unsigned
 
 1. Close older copies. Extract the entire ZIP to a new folder. Run
    app\PasteLens.exe as a normal user. Find the blue clipboard icon with
@@ -34,3 +34,5 @@ COMPATIBILITY.md separates documented support from observed behavior.
 Run app\PasteLens.Checks.exe in Command Prompt for synthetic checks.
 To convert a rich browser or Office copy, select Markdown in the preview.
 The tray needs no installer, administrator rights, service or account.
+
+LOCAL AI.md covers the optional offline model. Ordinary paste works without it.

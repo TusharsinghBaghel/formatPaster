@@ -1,4 +1,4 @@
-# Windows verification script for RC4
+# Windows verification script for RC4.1 alpha
 
 **Pending on an actual Windows desktop.** The executables were cross-built on Linux. Use a disposable local test session, blank documents and the synthetic examples below. Do not use a real password, live shell, shared workbook, customer conversation or private clipboard data.
 
@@ -13,9 +13,13 @@ app\PasteLens.Checks.exe
 app\PasteLens.Checks.exe --clipboard
 ```
 
-- **UI** should finish with `33 checks passed` and exit code 0. It runs 11 deterministic conversion and paste-flow checks and opens short-lived synthetic forms with an in-memory clipboard, checks profile text, system password-style exclusion, keyboard mnemonics, tab order, sizing, stale-data refusal, guarded repeat behavior and complete text elements. It does not use the real clipboard or drive Office.
+- **UI** should finish with `37 checks passed` and exit code 0. It runs 11 deterministic conversion and paste-flow checks and opens short-lived synthetic forms with an in-memory clipboard, checks profile text, system password-style exclusion, keyboard mnemonics, tab order, sizing, stale-data refusal, guarded repeat behavior and complete text elements. It does not use the real clipboard or drive Office.
 - **Clipboard** requires a genuinely empty disposable Windows clipboard. It declines a busy or nonempty clipboard with exit code 3. Preserve any valuable data and skip this check if needed. Expected success is `21 checks passed` and exit code 0. This diagnostic takes ownership of the empty clipboard, writes synthetic data, checks private marker and format priority, CF_HTML and XML bytes, explicit Markdown source selection, stale-receipt refusal, locks and restoration. It clears only the exact version it owns. Interruption can leave synthetic data.
 - Exit code 1 signals a failure. Code 2 indicates incorrect arguments. A skipped check is inconclusive. Both diagnostic commands are synthetic and use no keyboard hook or Office automation. The following manual steps test those parts of the workflow.
+
+## Optional AI checks
+
+The default diagnostic includes four synthetic preview checks for AI availability, deliberate request, review and stale-copy refusal. It has no dependency on an installed model. For an actual runtime trial follow LOCAL AI.md. With the runtime stopped, click the button once and confirm the ordinary preview remains available. Repeat with the runtime ready. Change profiles or recopy before accepting and verify that the stale result cannot be used. Use Ctrl+V in an unrelated editor while the server is stopped to check that ordinary paste still responds normally.
 
 ## Quick manual checks
 
