@@ -15,14 +15,21 @@ def import_file(path, options, target, *files):
 def check_doc(path):
     source=("# Delivery 東京 🚀\n## Shipments\n| ID | Name | Note |\n|---|---|---|\n"
             "| 00071 | Zoë | =1+1 |\n| 00072 | 李 | -25.00 |\n\n- **Ready**\n  - Child\n"
-            "```\n<safe> & exit\n```")
+            "```\n<safe> & exit\nsecond line 東京\n```\n[Guide](https://example.invalid/docs?a=1&b=2)\n"
+            "{\\rtf1\\ansi\n[Inert](https://example.invalid/ignored)\n}")
     raw=cli("Word",source)
-    a,z=map(int,re.findall(rb'(?m)^\w+:(\d{10})\r',raw)[:2])
+    a,z,b,y=map(int,re.findall(rb'(?m)^\w+:(\d{10})\r',raw)[:4])
+    assert a<b<y<z==len(raw) and raw[:b].endswith(b'<!--StartFragment-->') and raw[y:].startswith(b'<!--EndFragment-->')
+    assert raw[a:b].startswith(b'<html>') and b'charset=utf-8' in raw[a:b] and b'\x00' not in raw
+    assert not re.search(rb'(?<!\r)\n|\r(?!\n)',raw)
+    raw[b:y].decode('utf-8',errors='strict')
     (path/'delivery.html').write_bytes(raw[a:z])
     import_file(path,"HTML (StarWriter)","docx:Office Open XML Text","delivery.html")
     with zipfile.ZipFile(path/'delivery.docx') as z:
         doc=ET.fromstring(z.read("word/document.xml"))
         styles=ET.fromstring(z.read("word/styles.xml"))
+        rels=ET.fromstring(z.read("word/_rels/document.xml.rels"))
+        assert not any(name.startswith("word/media/") for name in z.namelist())
     W='{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
     def value(item):return ''.join(t.text or '' for t in item.iter(W+'t'))
     tables=doc.findall('.//'+W+'tbl')
@@ -37,10 +44,13 @@ def check_doc(path):
         style=styles.find(f"{W}style[@{W}styleId='{ref}']")
         levels.append(style.find(W+'name').get(W+'val').lower().replace(' ',''))
     assert levels==['heading1','heading2'],levels
-    assert '<safe> & exit' in value(doc)
+    assert '<safe> & exit' in value(doc) and 'second line 東京' in value(doc)
+    assert '[Inert](https://example.invalid/ignored)' in value(doc)
+    urls=[r.get("Target") for r in rels if r.get("TargetMode")=="External"]
+    assert urls==['https://example.invalid/docs?a=1&b=2'],urls
     assert 'Ready' in value(doc) and 'Child' in value(doc)
     assert not doc.findall('.//'+W+'instrText')
-    print('Writer import passed. Two heading levels, 3×3 native DOCX cells, Unicode, code, list text, no field instructions.')
+    print('Writer import passed. Two heading levels, 3×3 native DOCX cells, Unicode, multiline code, list text, one safe hyperlink, literal RTF, no field instructions.')
 
 T='{urn:oasis:names:tc:opendocument:xmlns:table:1.0}'
 O='{urn:oasis:names:tc:opendocument:xmlns:office:1.0}'

@@ -15,7 +15,9 @@ public static class Reader
     static readonly Regex Border = new(@"^[+┌└├╔╚╠╭╰┣┏┗╞╟][─━═=+┼┬┴╦╩╬╋┳┻╪╫:-]+[+┐┘┤╗╝╣╮╯┫┓┛╡╢]$", Options);
     static readonly Regex Prefix = new(@"^( {0,24})(#{1,6}|[-+*]|[0-9]{1,6}[.)]) +(.+)$", Options);
     static readonly Regex Ansi = new(@"\x1b\[[0-9;]*m", Options);
-    static readonly Regex HtmlBlock = new(@"^<(script|style|iframe|object|pre|textarea)([ \t>]|$)", Options | RegexOptions.IgnoreCase);
+    static readonly Regex OpaqueBlock = new(
+        @"^(?:\{\\rtf[0-9]*\b|<!--|<\?xml\b|<!doctype\b|</?(?:html|head|body|div|table|tbody|thead|tfoot|tr|th|td|svg|script|style|iframe|object|pre|textarea|form|article|section|a|p|img|ul|ol|li)(?:[ \t/>]|$))",
+        Options | RegexOptions.IgnoreCase);
 
     static bool Fence(string t) => t.StartsWith("```", StringComparison.Ordinal) || t.StartsWith("~~~", StringComparison.Ordinal);
     static string Heading(string value)
@@ -123,15 +125,13 @@ public static class Reader
                 else blocks.Add(new Code(string.Join("\n", lines[(start + 1)..i++])));
                 continue;
             }
-            var raw = t.StartsWith('<') ? HtmlBlock.Match(t) : null;
-            if (raw?.Success == true)
+            // Raw markup is source text. A closing tag can be nested or absent. An
+            // apparent Markdown link later in that source must stay inert as well.
+            if (OpaqueBlock.IsMatch(t.AsSpan().TrimStart('\uFEFF')))
             {
-                int start = i;
-                string end = "</" + raw.Groups[1].Value + ">";
-                while (i < lines.Length && !lines[i++].Contains(end, StringComparison.OrdinalIgnoreCase)) { }
-                blocks.Add(new Code(string.Join("\n", lines[start..i])));
-                notes.Add("HTML-like input kept as inert text.");
-                continue;
+                blocks.Add(new Code(string.Join("\n", lines[i..])));
+                notes.Add("Markup source kept as literal text.");
+                break;
             }
             if (i + 1 < lines.Length && Table(lines, ref i, infer, blocks, notes))
             {

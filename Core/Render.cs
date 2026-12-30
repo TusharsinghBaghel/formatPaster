@@ -115,15 +115,21 @@ public static partial class Writer
         if (target == Target.WhatsApp) notes.Add("Chat formatting depends on client. Wide tables may wrap.");
         string Text(Block b) => Format(b, target == Target.Word ? Target.Plain : target);
         string text = string.Join("\n", doc.Blocks.Select(Text)).ReplaceLineEndings("\r\n");
-        if (automatic && (string.IsNullOrWhiteSpace(text) || text == clean.ReplaceLineEndings("\r\n") && !(target == Target.Word && hasGrid))) return null;
-        var html = target == Target.Word ? Rich(doc.Blocks) : null;
+        bool semantic = target == Target.Word && (hasGrid || doc.Blocks.Any(b => b is Line { Marker.Length: > 0 }));
+        if (automatic && (string.IsNullOrWhiteSpace(text) || !semantic && text == clean.ReplaceLineEndings("\r\n"))) return null;
+        var html = target == Target.Word ? Rich(doc.Blocks).ReplaceLineEndings("\r\n") : null;
         return new(text, html, notes);
     }
     public static string ClipboardHtml(string fragment)
     {
         const string template = "Version:1.0\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
-        const string start = "<html><body><!--StartFragment-->", end = "<!--EndFragment--></body></html>";
-        int h = string.Format(template, 0, 0, 0, 0).Length, f = h + start.Length, z = f + Encoding.UTF8.GetByteCount(fragment);
-        return string.Format(System.Globalization.CultureInfo.InvariantCulture, template, h, z + end.Length, f, z) + start + fragment + end;
+        const string start = "<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" /></head><body><!--StartFragment-->";
+        const string end = "<!--EndFragment--></body></html>";
+        string Header(int a, int b, int x, int y) => string.Format(System.Globalization.CultureInfo.InvariantCulture, template, a, b, x, y);
+        // The four offsets address the UTF-8 block, excluding any native trailing NUL.
+        int h = Encoding.UTF8.GetByteCount(Header(0, 0, 0, 0));
+        int f = h + Encoding.UTF8.GetByteCount(start);
+        int z = f + Encoding.UTF8.GetByteCount(fragment);
+        return Header(h, z + Encoding.UTF8.GetByteCount(end), f, z) + start + fragment + end;
     }
 }

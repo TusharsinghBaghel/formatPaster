@@ -50,8 +50,13 @@ public static partial class Writer
 
     static bool LinkAllowed(string url)
     {
-        if (url.AsSpan().IndexOfAny("<>\"\\") >= 0 ||
-            url.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format)) return false;
+        // Preserve dubious or unusually long destinations as visible text.
+        if (url.Length > 2048 || url.AsSpan().IndexOfAny("<>\"\\") >= 0 ||
+            url.Contains("%00", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("%0a", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("%0d", StringComparison.OrdinalIgnoreCase)) return false;
+        foreach (Rune r in url.EnumerateRunes())
+            if (Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format) return false;
         return Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
             (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
             uri.UserInfo.Length == 0 && uri.Host.Length > 0;

@@ -86,4 +86,21 @@ assert typed("''\t   \t+0001")==[["''", "   ", "+0001"]]
 assert run("Excel","x"*32767,1,"--xml")==b""
 assert run("Word","x",2,"--xml")==b""
 assert run("Excel","x",2,"--html")==b""
+for sample_bad in [
+    "{\\rtf1\\ansi\n[bad](https://example.org)\n# Title\n}",
+    "<html>\n<table><tr><td colspan='2'>\n[bad](https://example.org)\n</td></tr></table></html>",
+    "<table><tr><td><table>\nA|B\n--|--\n1|2\n</table>\n[bad](https://example.org)\n</td></tr></table>",
+    "<!--\n[bad](https://example.org)\n-->"]:
+    inert=word(sample_bad)
+    assert len(inert)==1 and inert[0].tag=="pre" and inert[0].text==sample_bad
+for tail in ['%0aextra','a'*4000,'\U000E0001name']:
+    link="[test](https://example.org/"+tail+")"
+    parsed=word(link)
+    assert parsed.find("p").text==link and parsed.find(".//a") is None
+for breaks in ["\n","\r","\r\n"]:
+    raw=run("Word",breaks.join(["# नमस्ते 東京 👩🏽‍💻","```","a & <b>","b","```"]))
+    assert b"charset=utf-8" in raw and not re.search(rb"(?<!\r)\n|\r(?!\n)",raw)
+    a,z,x,y=map(int,re.findall(rb'(?m)^\w+:(\d{10})\r',raw)[:4])
+    assert a<x<y<z==len(raw) and raw[x:y].decode().endswith("<pre>a &amp; &lt;b&gt;\r\nb</pre>")
+    assert ET.fromstring(b'<doc>'+raw[x:y]+b'</doc>').find("h1").text=="नमस्ते 東京 👩🏽‍💻"
 print(f'{count} CLI processes passed')
